@@ -30,8 +30,16 @@ class ProductController extends Controller
         $vatStatus = $request->input('vat_status');
         $status = $request->input('status');
 
+        $today = now()->toDateString();
+
         $query = Product::with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure', 'productCategory'])
-            ->withSum('batches as total_stock', 'quantity_remaining');
+            ->withSum([
+                'batches as fefo_stock' => function ($q) use ($today) {
+                    $q->whereIn('status', ['active', 'near_expiry'])
+                        ->where('quantity_remaining', '>', 0)
+                        ->where('expiry_date', '>', $today);
+                },
+            ], 'quantity_remaining');
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -66,7 +74,13 @@ class ProductController extends Controller
             $query->where('is_active', $status === 'active' || $status === '1' || $status === true);
         }
 
-        $products = $query->orderBy('brand_name', 'asc')->get();
+        $products = $query->orderBy('brand_name', 'asc')->get()->map(function ($product) {
+            $product->total_stock = $product->track_batch_expiry
+                ? (int) ($product->fefo_stock ?? 0)
+                : max(0, (int) $product->stock_quantity);
+
+            return $product;
+        });
 
         $managedCategories = Category::orderBy('sort_order', 'asc')
             ->orderBy('name', 'asc')
@@ -127,6 +141,7 @@ class ProductController extends Controller
             'requires_prescription' => ['boolean'],
             'is_vatable' => ['boolean'],
             'sc_pwd_discountable' => ['boolean'],
+            'track_batch_expiry' => ['boolean'],
             'reorder_level' => ['required', 'integer', 'min:0'],
             'storage_conditions' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -148,6 +163,10 @@ class ProductController extends Controller
                 ? $request->boolean('sc_pwd_discountable', true)
                 : $request->boolean('sc_pwd_discountable', false);
 
+            $trackBatchExpiry = $request->has('track_batch_expiry')
+                ? $request->boolean('track_batch_expiry')
+                : $isMedicine;
+
             [$resolvedCategoryId, $resolvedCategoryName] = $this->resolveCategory(
                 $validated['category_id'] ?? null,
                 $validated['category'] ?? null
@@ -167,6 +186,8 @@ class ProductController extends Controller
                 'requires_prescription' => $isMedicine && ($validated['classification'] !== 'otc' || $request->boolean('requires_prescription')),
                 'is_vatable' => $request->boolean('is_vatable', true),
                 'sc_pwd_discountable' => $scDiscountable,
+                'track_batch_expiry' => $trackBatchExpiry,
+                'stock_quantity' => 0,
                 'reorder_level' => $validated['reorder_level'],
                 'storage_conditions' => $validated['storage_conditions'] ?? null,
                 'description' => $validated['description'] ?? null,
@@ -216,6 +237,7 @@ class ProductController extends Controller
             'requires_prescription' => ['boolean'],
             'is_vatable' => ['boolean'],
             'sc_pwd_discountable' => ['boolean'],
+            'track_batch_expiry' => ['boolean'],
             'reorder_level' => ['required', 'integer', 'min:0'],
             'storage_conditions' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -236,6 +258,19 @@ class ProductController extends Controller
                 ? $request->boolean('sc_pwd_discountable', true)
                 : $request->boolean('sc_pwd_discountable', false);
 
+            $trackBatchExpiry = $request->has('track_batch_expiry')
+                ? $request->boolean('track_batch_expiry')
+                : (bool) $product->track_batch_expiry;
+
+            $nextStockQuantity = (int) $product->stock_quantity;
+            if ($product->track_batch_expiry && ! $trackBatchExpiry && $nextStockQuantity === 0) {
+                $nextStockQuantity = (int) $product->batches()
+                    ->whereIn('status', ['active', 'near_expiry'])
+                    ->where('quantity_remaining', '>', 0)
+                    ->whereDate('expiry_date', '>', now()->toDateString())
+                    ->sum('quantity_remaining');
+            }
+
             [$resolvedCategoryId, $resolvedCategoryName] = $this->resolveCategory(
                 $validated['category_id'] ?? null,
                 $validated['category'] ?? null
@@ -255,6 +290,8 @@ class ProductController extends Controller
                 'requires_prescription' => $isMedicine && ($validated['classification'] !== 'otc' || $request->boolean('requires_prescription')),
                 'is_vatable' => $request->boolean('is_vatable', true),
                 'sc_pwd_discountable' => $scDiscountable,
+                'track_batch_expiry' => $trackBatchExpiry,
+                'stock_quantity' => $nextStockQuantity,
                 'reorder_level' => $validated['reorder_level'],
                 'storage_conditions' => $validated['storage_conditions'] ?? null,
                 'description' => $validated['description'] ?? null,
@@ -309,92 +346,54 @@ class ProductController extends Controller
     }
 
     /**
-     * Quick adjust stock quantity directly from Product Masterlist.
+     * Quick adjust stock quantity directly from Product Masterlist (Simple-Stock items only).
      */
     public function quickUpdateStock(Request $request, Product $product): RedirectResponse
     {
+        if ($product->track_batch_expiry) {
+            return redirect()->back()->with(
+                'error',
+                "'{$product->brand_name}' uses FEFO Batch & Expiry tracking. Please receive or adjust its lots in Batches & Expiry (FEFO)."
+            );
+        }
+
         $validated = $request->validate([
             'new_quantity' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
         $newStock = (int) $validated['new_quantity'];
-        $currentStock = (int) $product->batches()->sum('quantity_remaining');
-        $notes = ! empty($validated['notes']) ? $validated['notes'] : 'Stock count adjustment via Product Masterlist';
+        $notes = ! empty($validated['notes']) ? trim($validated['notes']) : 'Physical count update via Product Masterlist';
 
-        if ($newStock === $currentStock) {
-            return redirect()->back()->with('info', "Stock for {$product->brand_name} is already {$newStock}.");
-        }
+        DB::transaction(function () use ($product, $newStock, $notes, $request) {
+            $locked = Product::with('baseUnit')->where('id', $product->id)->lockForUpdate()->firstOrFail();
+            $currentStock = max(0, (int) $locked->stock_quantity);
 
-        DB::transaction(function () use ($product, $newStock, $currentStock, $notes) {
-            $baseUomId = $product->baseUnit?->unit_of_measure_id ?? 1;
-
-            if ($newStock > $currentStock) {
-                $difference = $newStock - $currentStock;
-                $batch = $product->batches()->where('quantity_remaining', '>', 0)->latest('expiry_date')->first();
-
-                if (! $batch) {
-                    $batch = ProductBatch::create([
-                        'product_id' => $product->id,
-                        'batch_number' => 'LOT-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -4)),
-                        'expiry_date' => now()->addYears(2)->toDateString(),
-                        'manufacturing_date' => now()->subMonths(1)->toDateString(),
-                        'received_date' => now()->toDateString(),
-                        'quantity_received' => $difference,
-                        'quantity_remaining' => $difference,
-                        'unit_cost' => $product->baseUnit?->cost ?? 0,
-                        'supplier_name' => 'Direct Inventory Adjustment',
-                        'status' => 'active',
-                        'notes' => $notes,
-                    ]);
-                } else {
-                    $batch->increment('quantity_remaining', $difference);
-                    $batch->increment('quantity_received', $difference);
-                }
-
-                StockMovement::create([
-                    'product_id' => $product->id,
-                    'product_batch_id' => $batch->id,
-                    'unit_of_measure_id' => $baseUomId,
-                    'movement_type' => 'adjustment_in',
-                    'quantity' => $difference,
-                    'quantity_in_base_units' => $difference,
-                    'balance_before' => $currentStock,
-                    'balance_after' => $newStock,
-                    'reference_type' => 'manual_adjustment',
-                    'reference_id' => 'ADJ-' . date('Ymd-His'),
-                    'user_id' => auth()->id(),
-                    'notes' => $notes,
-                ]);
-            } else {
-                $difference = $currentStock - $newStock;
-                $remainingToDeduct = $difference;
-                $batches = $product->batches()->where('quantity_remaining', '>', 0)->orderBy('expiry_date', 'asc')->get();
-
-                foreach ($batches as $b) {
-                    if ($remainingToDeduct <= 0) {
-                        break;
-                    }
-                    $deduct = min($b->quantity_remaining, $remainingToDeduct);
-                    $b->decrement('quantity_remaining', $deduct);
-                    $remainingToDeduct -= $deduct;
-                }
-
-                StockMovement::create([
-                    'product_id' => $product->id,
-                    'product_batch_id' => $batches->first()?->id,
-                    'unit_of_measure_id' => $baseUomId,
-                    'movement_type' => 'adjustment_out',
-                    'quantity' => $difference,
-                    'quantity_in_base_units' => -$difference,
-                    'balance_before' => $currentStock,
-                    'balance_after' => $newStock,
-                    'reference_type' => 'manual_adjustment',
-                    'reference_id' => 'ADJ-' . date('Ymd-His'),
-                    'user_id' => auth()->id(),
-                    'notes' => $notes,
-                ]);
+            if ($newStock === $currentStock) {
+                return;
             }
+
+            $delta = $newStock - $currentStock;
+            $locked->update(['stock_quantity' => $newStock]);
+
+            $datePart = now()->format('Ymd');
+            $seq = StockMovement::where('reference_id', 'like', "ADJ-{$datePart}-%")->count() + 1;
+            $refId = 'ADJ-' . $datePart . '-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+
+            StockMovement::create([
+                'product_id' => $locked->id,
+                'product_batch_id' => null,
+                'unit_of_measure_id' => $locked->baseUnit?->unit_of_measure_id,
+                'movement_type' => $delta > 0 ? 'adjustment_in' : 'adjustment_out',
+                'quantity' => abs($delta),
+                'quantity_in_base_units' => $delta,
+                'balance_before' => $currentStock,
+                'balance_after' => $newStock,
+                'reference_type' => 'physical_count',
+                'reference_id' => $refId,
+                'user_id' => $request->user()?->id,
+                'notes' => $notes,
+            ]);
         });
 
         return redirect()->back()->with('success', "Stock for '{$product->brand_name}' updated to {$newStock} units.");

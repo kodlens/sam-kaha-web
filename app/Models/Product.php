@@ -52,6 +52,8 @@ class Product extends Model
         'requires_prescription',
         'is_vatable',
         'sc_pwd_discountable',
+        'track_batch_expiry',
+        'stock_quantity',
         'reorder_level',
         'storage_conditions',
         'description',
@@ -62,6 +64,8 @@ class Product extends Model
         'requires_prescription' => 'boolean',
         'is_vatable' => 'boolean',
         'sc_pwd_discountable' => 'boolean',
+        'track_batch_expiry' => 'boolean',
+        'stock_quantity' => 'integer',
         'is_active' => 'boolean',
         'reorder_level' => 'integer',
         'category_id' => 'integer',
@@ -102,7 +106,15 @@ class Product extends Model
 
     public function getTotalStockAttribute(): int
     {
-        return (int) $this->batches()->sum('quantity_remaining');
+        if (! $this->track_batch_expiry) {
+            return max(0, (int) $this->stock_quantity);
+        }
+
+        return (int) $this->batches()
+            ->whereIn('status', ['active', 'near_expiry'])
+            ->where('quantity_remaining', '>', 0)
+            ->whereDate('expiry_date', '>', now()->toDateString())
+            ->sum('quantity_remaining');
     }
 
     public function getFullNameAttribute(): string

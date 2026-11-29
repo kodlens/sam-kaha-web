@@ -55,6 +55,8 @@ export type Product = {
     requires_prescription: boolean;
     is_vatable: boolean;
     sc_pwd_discountable: boolean; // True for medicines & medical supplies, False for standard groceries
+    track_batch_expiry?: boolean; // True = FEFO batches (medicines & perishable goods), False = Simple Stock (groceries)
+    stock_quantity?: number;
     reorder_level: number;
     storage_conditions?: string | null;
     description?: string | null;
@@ -267,5 +269,10 @@ export type StockMovement = {
     product?: Product;
     batch?: ProductBatch;
     unit_of_measure?: UnitOfMeasure;
+    user?: {
+        id: number;
+        name: string;
+        email: string;
+    };
     created_at: string;
 };

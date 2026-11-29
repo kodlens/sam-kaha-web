@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductUnit;
 use App\Models\StatutoryDiscountLog;
+use App\Models\StockMovement;
 use App\Models\Transaction;
 use App\Models\TransactionItem;
 use App\Models\UnitOfMeasure;
@@ -58,24 +59,9 @@ class PosController extends Controller
             $activeShift->load(['cashDrops']);
         }
 
-        // Fetch products with units, category, and remaining batch inventory
-        $products = Product::with(['units.unitOfMeasure', 'productCategory'])
-            ->where('is_active', true)
-            ->get()
-            ->map(function ($product) {
-                // Compute total available non-expired stock in base units
-                $availableStock = ProductBatch::where('product_id', $product->id)
-                    ->whereIn('status', ['active', 'near_expiry'])
-                    ->where('quantity_remaining', '>', 0)
-                    ->where('expiry_date', '>', now()->toDateString())
-                    ->sum('quantity_remaining');
-
-                $product->total_stock_base = (int) $availableStock;
-                return $product;
-            });
-
-        // Active product categories for POS filtering
+        // Active product categories with active product counts for POS filter pills
         $categories = Category::active()
+            ->withCount(['products' => fn ($q) => $q->where('is_active', true)])
             ->orderBy('sort_order', 'asc')
             ->orderBy('name', 'asc')
             ->get();
@@ -96,10 +82,112 @@ class PosController extends Controller
                 'role' => $user->role,
             ],
             'shift' => $activeShift,
-            'products' => $products,
+            // Products start empty and are fetched on-demand in real time (Enter / Category click)
+            'products' => [],
             'categories' => $categories,
             'discountTypes' => $discountTypes,
             'heldCarts' => $heldCarts,
+        ]);
+    }
+
+    /**
+     * Fetch products and real-time available stock on demand (Enter search, barcode scan, or category filter).
+     */
+    public function searchProducts(Request $request): JsonResponse
+    {
+        $query = trim((string) $request->input('query', ''));
+        $department = (string) $request->input('department', 'all');
+        $category = (string) $request->input('category', 'all');
+        $mode = (string) $request->input('mode', 'search');
+
+        $today = now()->toDateString();
+
+        $stockConstraint = function ($q) use ($today) {
+            $q->whereIn('status', ['active', 'near_expiry'])
+                ->where('quantity_remaining', '>', 0)
+                ->where('expiry_date', '>', $today);
+        };
+
+        // 1. When Enter is pressed with a non-empty query, check for an exact barcode match first
+        //    (across all departments so scanning any item always works immediately).
+        if ($mode === 'enter' && $query !== '') {
+            $exactProduct = Product::with(['units.unitOfMeasure', 'productCategory'])
+                ->withSum(['batches as total_stock_base' => $stockConstraint], 'quantity_remaining')
+                ->where('is_active', true)
+                ->where(function ($q) use ($query) {
+                    $q->whereRaw('LOWER(barcode) = ?', [mb_strtolower($query)])
+                        ->orWhereHas('units', function ($uq) use ($query) {
+                            $uq->whereRaw('LOWER(barcode) = ?', [mb_strtolower($query)]);
+                        });
+                })
+                ->first();
+
+            if ($exactProduct) {
+                $exactProduct->total_stock_base = $exactProduct->track_batch_expiry
+                    ? (int) ($exactProduct->total_stock_base ?? 0)
+                    : max(0, (int) $exactProduct->stock_quantity);
+
+                $lowerQuery = mb_strtolower($query);
+                $matchedUnit = $exactProduct->units->first(
+                    fn ($u) => $u->barcode && mb_strtolower($u->barcode) === $lowerQuery
+                ) ?? $exactProduct->units->firstWhere('is_base_unit', true) ?? $exactProduct->units->first();
+
+                if ($matchedUnit && $matchedUnit->unitOfMeasure) {
+                    return response()->json([
+                        'barcode_match' => [
+                            'product' => $exactProduct,
+                            'unit_of_measure_id' => $matchedUnit->unit_of_measure_id,
+                        ],
+                        'products' => [],
+                    ]);
+                }
+            }
+        }
+
+        // 2. Standard keyword / department / category query with single-query real-time stock sum
+        $productsQuery = Product::with(['units.unitOfMeasure', 'productCategory'])
+            ->withSum(['batches as total_stock_base' => $stockConstraint], 'quantity_remaining')
+            ->where('is_active', true);
+
+        if ($department !== '' && $department !== 'all' && in_array($department, ['medicine', 'grocery', 'medical_supply'], true)) {
+            $productsQuery->where('product_type', $department);
+        }
+
+        if ($category !== '' && $category !== 'all') {
+            $productsQuery->where(function ($q) use ($category) {
+                $q->where('category', $category)
+                    ->orWhereHas('productCategory', fn ($cq) => $cq->where('name', $category));
+            });
+        }
+
+        if ($query !== '') {
+            $productsQuery->where(function ($q) use ($query) {
+                $q->where('brand_name', 'like', "%{$query}%")
+                    ->orWhere('generic_name', 'like', "%{$query}%")
+                    ->orWhere('sku', 'like', "%{$query}%")
+                    ->orWhere('barcode', 'like', "%{$query}%")
+                    ->orWhere('dosage_strength', 'like', "%{$query}%")
+                    ->orWhere('category', 'like', "%{$query}%")
+                    ->orWhereHas('productCategory', fn ($cq) => $cq->where('name', 'like', "%{$query}%"))
+                    ->orWhereHas('units', fn ($uq) => $uq->where('barcode', 'like', "%{$query}%"));
+            });
+        }
+
+        $results = $productsQuery
+            ->orderBy('brand_name', 'asc')
+            ->limit(60)
+            ->get()
+            ->map(function ($product) {
+                $product->total_stock_base = $product->track_batch_expiry
+                    ? (int) ($product->total_stock_base ?? 0)
+                    : max(0, (int) $product->stock_quantity);
+
+                return $product;
+            });
+
+        return response()->json([
+            'barcode_match' => null,
+            'products' => $results,
         ]);
     }
 
@@ -236,15 +324,20 @@ class PosController extends Controller
             // Validate stock per product (sums all packaging lines of the same product,
             // e.g. 1 Box + 3 Pieces of the same medicine).
             foreach ($neededBaseUnitsPerProduct as $productId => $neededBaseUnits) {
-                $availableStock = (int) ProductBatch::where('product_id', $productId)
-                    ->whereIn('status', ['active', 'near_expiry'])
-                    ->where('quantity_remaining', '>', 0)
-                    ->where('expiry_date', '>', now()->toDateString())
-                    ->sum('quantity_remaining');
+                $targetProduct = collect($resolvedItems)->firstWhere('product.id', $productId)['product'];
+
+                if ($targetProduct->track_batch_expiry) {
+                    $availableStock = (int) ProductBatch::where('product_id', $productId)
+                        ->whereIn('status', ['active', 'near_expiry'])
+                        ->where('quantity_remaining', '>', 0)
+                        ->where('expiry_date', '>', now()->toDateString())
+                        ->sum('quantity_remaining');
+                } else {
+                    $availableStock = max(0, (int) $targetProduct->stock_quantity);
+                }
 
                 if ($neededBaseUnits > $availableStock) {
-                    $name = collect($resolvedItems)->firstWhere('product.id', $productId)['product']->brand_name;
-                    throw new Exception("Cannot dispense '{$name}': Insufficient stock. Requested {$neededBaseUnits} base units, but only {$availableStock} are available.");
+                    throw new Exception("Cannot dispense '{$targetProduct->brand_name}': Insufficient stock. Requested {$neededBaseUnits} base units, but only {$availableStock} are available.");
                 }
             }
 
@@ -297,18 +390,48 @@ class PosController extends Controller
                 $unitPrice = $line['unit_price'];
                 $itemSubtotal = round($unitPrice * $qty, 2);
 
-                // Execute FEFO stock deduction
-                $allocations = $this->fefoService->deductFefo(
-                    product: $product,
-                    quantityInBaseUnits: $qtyInBaseUnits,
-                    uom: $uom,
-                    transactedQty: $qty,
-                    referenceId: $transaction->invoice_number,
-                    user: $user,
-                    notes: "Dispensed via {$transaction->invoice_number}"
-                );
+                $firstBatchId = null;
 
-                $firstBatchId = ! empty($allocations) ? $allocations[0]['batch_id'] : null;
+                if ($product->track_batch_expiry) {
+                    // Execute FEFO stock deduction (medicines & perishable items)
+                    $allocations = $this->fefoService->deductFefo(
+                        product: $product,
+                        quantityInBaseUnits: $qtyInBaseUnits,
+                        uom: $uom,
+                        transactedQty: $qty,
+                        referenceId: $transaction->invoice_number,
+                        user: $user,
+                        notes: "Dispensed via {$transaction->invoice_number}"
+                    );
+
+                    $firstBatchId = ! empty($allocations) ? $allocations[0]['batch_id'] : null;
+                } else {
+                    // Direct simple-stock deduction for standard groceries & supplies + Stock Card log
+                    $lockedProduct = Product::where('id', $product->id)->lockForUpdate()->firstOrFail();
+                    $balanceBefore = max(0, (int) $lockedProduct->stock_quantity);
+
+                    if ($balanceBefore < $qtyInBaseUnits) {
+                        throw new Exception("Cannot dispense '{$lockedProduct->brand_name}': Insufficient stock ({$balanceBefore} available).");
+                    }
+
+                    $balanceAfter = $balanceBefore - $qtyInBaseUnits;
+                    $lockedProduct->update(['stock_quantity' => $balanceAfter]);
+
+                    StockMovement::create([
+                        'product_id' => $product->id,
+                        'product_batch_id' => null,
+                        'unit_of_measure_id' => $uom->id,
+                        'movement_type' => 'sale',
+                        'quantity' => $qty,
+                        'quantity_in_base_units' => -$qtyInBaseUnits,
+                        'balance_before' => $balanceBefore,
+                        'balance_after' => $balanceAfter,
+                        'reference_type' => 'transaction',
+                        'reference_id' => $transaction->invoice_number,
+                        'user_id' => $user->id,
+                        'notes' => "POS Sale via {$transaction->invoice_number}",
+                    ]);
+                }
 
                 TransactionItem::create([
                     'transaction_id' => $transaction->id,
@@ -401,7 +524,7 @@ class PosController extends Controller
     {
         $validated = $request->validate([
             'cart_reference' => ['required', 'string', 'max:100'],
-            'cart_data' => ['required', 'array'],
+            'cart_data' => ['required', 'array', 'min:1'],
         ]);
 
         $heldCart = HeldCart::create([
@@ -410,7 +533,7 @@ class PosController extends Controller
             'cart_data' => $validated['cart_data'],
         ]);
 
-        if ($request->wantsJson()) {
+        if ($request->wantsJson() && ! $request->header('X-Inertia')) {
             return response()->json([
                 'success' => true,
                 'held_cart' => $heldCart,
@@ -421,12 +544,135 @@ class PosController extends Controller
     }
 
     /**
-     * Delete a held cart.
+     * Recall a held cart, re-hydrating every item against live product prices and real-time stock.
      */
-    public function deleteHeldCart(HeldCart $heldCart): JsonResponse|RedirectResponse
+    public function recallHeldCart(Request $request, HeldCart $heldCart): JsonResponse
     {
+        $user = $request->user();
+        if ($heldCart->cashier_id !== $user->id && ! $user->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Unauthorized access to this held cart.',
+            ], 403);
+        }
+
+        $rawItems = is_array($heldCart->cart_data) ? $heldCart->cart_data : [];
+        $today = now()->toDateString();
+
+        $stockConstraint = function ($q) use ($today) {
+            $q->whereIn('status', ['active', 'near_expiry'])
+                ->where('quantity_remaining', '>', 0)
+                ->where('expiry_date', '>', $today);
+        };
+
+        $hydratedItems = [];
+        $warnings = [];
+        $usedBaseUnitsByProduct = [];
+
+        foreach ($rawItems as $raw) {
+            if (! is_array($raw)) {
+                continue;
+            }
+
+            $productId = isset($raw['product_id'])
+                ? (int) $raw['product_id']
+                : (isset($raw['product']['id']) ? (int) $raw['product']['id'] : 0);
+
+            $uomId = isset($raw['unit_of_measure_id'])
+                ? (int) $raw['unit_of_measure_id']
+                : (isset($raw['unit_of_measure']['id']) ? (int) $raw['unit_of_measure']['id'] : 0);
+
+            $requestedQty = max(1, (int) ($raw['quantity'] ?? 1));
+            $fallbackName = $raw['product']['brand_name'] ?? 'Item';
+
+            if ($productId <= 0) {
+                continue;
+            }
+
+            $product = Product::with(['units.unitOfMeasure', 'productCategory'])
+                ->withSum(['batches as total_stock_base' => $stockConstraint], 'quantity_remaining')
+                ->find($productId);
+
+            if (! $product || ! $product->is_active) {
+                $warnings[] = "'{$fallbackName}' is no longer active and was skipped.";
+                continue;
+            }
+
+            $product->total_stock_base = $product->track_batch_expiry
+                ? (int) ($product->total_stock_base ?? 0)
+                : max(0, (int) $product->stock_quantity);
+
+            $productUnit = $product->units->firstWhere('unit_of_measure_id', $uomId)
+                ?? $product->units->firstWhere('is_base_unit', true)
+                ?? $product->units->first();
+
+            if (! $productUnit || ! $productUnit->unitOfMeasure) {
+                $warnings[] = "'{$product->brand_name}' has no valid dispensing unit and was skipped.";
+                continue;
+            }
+
+            $conversionFactor = max(1, (int) $productUnit->conversion_factor);
+            $alreadyUsed = $usedBaseUnitsByProduct[$product->id] ?? 0;
+            $remainingBaseUnits = max(0, $product->total_stock_base - $alreadyUsed);
+            $maxUnitsPossible = intdiv($remainingBaseUnits, $conversionFactor);
+
+            if ($maxUnitsPossible <= 0) {
+                $warnings[] = "'{$product->brand_name}' ({$productUnit->unitOfMeasure->name}) is now out of stock and was skipped.";
+                continue;
+            }
+
+            $finalQty = min($requestedQty, $maxUnitsPossible);
+            if ($finalQty < $requestedQty) {
+                $warnings[] = "'{$product->brand_name}' quantity adjusted from {$requestedQty} to {$finalQty} due to current stock.";
+            }
+
+            $usedBaseUnitsByProduct[$product->id] = $alreadyUsed + ($finalQty * $conversionFactor);
+
+            $unitPrice = round((float) $productUnit->price, 2);
+            $subtotal = round($unitPrice * $finalQty, 2);
+
+            $hydratedItems[] = [
+                'cart_id' => "{$product->id}-{$productUnit->unit_of_measure_id}",
+                'product_id' => $product->id,
+                'product' => $product,
+                'unit_of_measure_id' => $productUnit->unit_of_measure_id,
+                'unit_of_measure' => $productUnit->unitOfMeasure,
+                'conversion_factor' => $conversionFactor,
+                'quantity' => $finalQty,
+                'unit_price' => $unitPrice,
+                'subtotal' => $subtotal,
+                'requires_prescription' => (bool) $product->requires_prescription,
+                'is_vatable' => (bool) $product->is_vatable,
+                'sc_pwd_discountable' => (bool) $product->sc_pwd_discountable,
+            ];
+        }
+
         $heldCart->delete();
 
-        return response()->json(['success' => true]);
+        return response()->json([
+            'success' => true,
+            'cart_reference' => $heldCart->cart_reference,
+            'items' => $hydratedItems,
+            'warnings' => $warnings,
+        ]);
+    }
+
+    /**
+     * Delete/discard a held cart.
+     */
+    public function deleteHeldCart(Request $request, HeldCart $heldCart): JsonResponse|RedirectResponse
+    {
+        $user = $request->user();
+        if ($heldCart->cashier_id !== $user->id && ! $user->isAdmin()) {
+            abort(403);
+        }
+
+        $heldCart->delete();
+
+        if ($request->wantsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['success' => true]);
+        }
+
+        return back()->with('success', 'Held cart discarded.');
     }
 }

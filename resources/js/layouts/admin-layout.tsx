@@ -17,6 +17,7 @@ import {
     TagsOutlined,
     MedicineBoxOutlined,
     HistoryOutlined,
+    SwapOutlined,
     PercentageOutlined,
     ClockCircleOutlined,
     TeamOutlined,
@@ -109,6 +110,11 @@ export default function AdminLayout({
             key: '/admin/batches',
             icon: <HistoryOutlined className="text-amber-400" />,
             label: <Link href="/admin/batches" onClick={() => setMobileOpen(false)}>Batches & Expiry (FEFO)</Link>,
+        },
+        {
+            key: '/admin/inventory-adjustments',
+            icon: <SwapOutlined className="text-lime-400" />,
+            label: <Link href="/admin/inventory-adjustments" onClick={() => setMobileOpen(false)}>Stock In/Out & Ledger</Link>,
         },
         {
             key: '/admin/discounts',

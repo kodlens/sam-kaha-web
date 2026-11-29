@@ -285,27 +285,30 @@ export default function CashierLayout({
     ];
 
     return (
-        <Layout className="h-screen max-h-screen overflow-hidden bg-slate-900 font-sans flex flex-col">
+        <Layout className="h-screen max-h-screen overflow-hidden bg-slate-100 font-sans flex flex-col">
             {/* CASHIER TOP BAR */}
-            <Header className="bg-slate-950 px-3 sm:px-5 h-14 border-b border-slate-800 flex items-center justify-between z-30 shrink-0">
+            <Header
+                style={{ backgroundColor: '#ffffff', lineHeight: 'normal' }}
+                className="bg-white px-3 sm:px-5 h-14 border-b border-slate-200 flex items-center justify-between z-30 shrink-0 shadow-2xs"
+            >
                 {/* BRAND & POS TITLE */}
                 <div className="flex items-center gap-3">
                     <Link href="/cashier/pos" className="flex items-center">
-                        <PharmaLogo variant="light" />
+                        <PharmaLogo variant="dark" />
                     </Link>
 
-                    <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-slate-800">
-                        <Tag color="cyan" className="font-bold text-[10px] uppercase px-1.5 py-0">
+                    <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-slate-200">
+                        <Tag color="green" className="font-bold text-[10px] uppercase px-2 py-0 m-0">
                             Terminal Active
                         </Tag>
-                        <span className="text-slate-400 text-xs font-semibold">
+                        <span className="text-slate-700 text-xs font-bold">
                             {title}
                         </span>
                     </div>
                 </div>
 
                 {/* SHIFT & TIME STATUS */}
-                <div className="flex items-center gap-2 sm:gap-3">
+                <div className="flex items-center gap-2 sm:gap-2.5">
                     {/* Maximize Fullscreen Toggle Button */}
                     <Tooltip title={isFullscreen ? 'Exit Fullscreen' : 'Maximize POS Screen'}>
                         <Button
@@ -313,19 +316,19 @@ export default function CashierLayout({
                             type="text"
                             icon={
                                 isFullscreen ? (
-                                    <FullscreenExitOutlined className="text-emerald-400 text-base" />
+                                    <FullscreenExitOutlined className="text-emerald-600 text-base" />
                                 ) : (
-                                    <FullscreenOutlined className="text-slate-300 text-base" />
+                                    <FullscreenOutlined className="text-slate-600 text-base" />
                                 )
                             }
                             onClick={toggleFullscreen}
-                            className="text-white hover:bg-slate-800 h-8 w-8 flex items-center justify-center rounded-lg border border-slate-800"
+                            className="text-slate-700 bg-slate-50 hover:bg-slate-100 h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200"
                         />
                     </Tooltip>
 
                     {/* Live Clock */}
-                    <div className="hidden md:flex items-center gap-1.5 text-slate-300 text-xs font-mono bg-slate-900/80 px-2.5 py-1 rounded-lg border border-slate-800">
-                        <ClockCircleOutlined className="text-emerald-400 text-xs" />
+                    <div className="hidden md:flex items-center gap-1.5 text-slate-700 text-xs font-mono font-semibold bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
+                        <ClockCircleOutlined className="text-emerald-600 text-xs" />
                         <span>{currentTime}</span>
                     </div>
 
@@ -334,8 +337,8 @@ export default function CashierLayout({
                         <div className="flex items-center gap-2">
                             {/* Drawer Cash Pill */}
                             <Tooltip title="Current Cash in Register Drawer (Float + Cash Sales - Drops)">
-                                <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-mono text-xs">
-                                    <WalletOutlined className="text-emerald-400" />
+                                <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-bold text-xs">
+                                    <WalletOutlined className="text-emerald-600" />
                                     <span>Drawer: ₱{Number(shiftInfo.current_drawer_cash || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
                                 </div>
                             </Tooltip>
@@ -345,9 +348,9 @@ export default function CashierLayout({
                                 <Button
                                     size="small"
                                     type="primary"
-                                    className="bg-emerald-600 hover:bg-emerald-500 font-bold text-xs h-7 flex items-center gap-1 shadow-sm px-2.5"
+                                    className="bg-emerald-600 hover:bg-emerald-700 font-bold text-xs h-8 flex items-center gap-1.5 shadow-2xs px-3 rounded-lg border-none"
                                 >
-                                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                                    <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
                                     <span>Shift #{shiftInfo.id} Active</span>
                                 </Button>
                             </Dropdown>
@@ -357,7 +360,7 @@ export default function CashierLayout({
                             type="primary"
                             icon={<PlusCircleOutlined />}
                             onClick={() => setIsOpenShiftModalOpen(true)}
-                            className="bg-amber-600 hover:bg-amber-500 border-amber-500 text-white font-bold text-xs h-7 shadow-sm flex items-center gap-1 px-2.5"
+                            className="bg-amber-600 hover:bg-amber-500 border-none text-white font-bold text-xs h-8 shadow-2xs flex items-center gap-1 px-3 rounded-lg"
                         >
                             Open Shift
                         </Button>
@@ -365,11 +368,11 @@ export default function CashierLayout({
 
                     {/* Cashier Account Dropdown */}
                     <Dropdown menu={{ items: userDropdownItems }} trigger={['click']} placement="bottomRight">
-                        <div className="flex items-center gap-1.5 cursor-pointer py-1 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 transition-colors select-none text-white">
+                        <div className="flex items-center gap-2 cursor-pointer py-1 px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors select-none text-slate-800">
                             <Avatar className="bg-emerald-600 text-white font-bold text-xs h-6 w-6">
                                 {user?.name ? user.name.charAt(0).toUpperCase() : 'C'}
                             </Avatar>
-                            <span className="hidden sm:block text-xs font-bold truncate max-w-[100px]">
+                            <span className="hidden sm:block text-xs font-bold truncate max-w-[110px]">
                                 {user?.name || 'Cashier'}
                             </span>
                         </div>
@@ -378,7 +381,7 @@ export default function CashierLayout({
             </Header>
 
             {/* MAIN CASHIER WORKSPACE */}
-            <Content className="flex-1 min-h-0 overflow-hidden flex flex-col p-2 sm:p-2.5 bg-slate-950">
+            <Content className="flex-1 min-h-0 overflow-hidden flex flex-col p-2.5 sm:p-3 bg-slate-100">
                 {children}
             </Content>
 

@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\BatchController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\DiscountController;
+use App\Http\Controllers\Admin\InventoryAdjustmentController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ShiftAuditController;
 use App\Http\Controllers\Admin\UnitOfMeasureController;
@@ -59,6 +60,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/batches/{batch}/quarantine', [BatchController::class, 'quarantine'])->name('batches.quarantine');
         Route::post('/batches/{batch}/adjust', [BatchController::class, 'adjustStock'])->name('batches.adjust');
 
+        // Module 4B: Grocery Stock In/Out & Unified Stock Movement Ledger (Stock Card)
+        Route::get('/inventory-adjustments', [InventoryAdjustmentController::class, 'index'])->name('inventory-adjustments.index');
+        Route::post('/inventory-adjustments', [InventoryAdjustmentController::class, 'store'])->name('inventory-adjustments.store');
+
         // Module 5: Discounts & Philippine Statutory Benefits
         Route::get('/discounts', [DiscountController::class, 'index'])->name('discounts.index');
         Route::post('/discounts', [DiscountController::class, 'store'])->name('discounts.store');
@@ -73,8 +78,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Cashier module routes
     Route::prefix('cashier')->name('cashier.')->group(function () {
         Route::get('/pos', [PosController::class, 'index'])->name('pos');
+        Route::get('/pos/products', [PosController::class, 'searchProducts'])->name('pos.products');
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->name('pos.checkout');
         Route::post('/pos/hold-cart', [PosController::class, 'holdCart'])->name('pos.hold-cart');
+        Route::post('/pos/held-cart/{heldCart}/recall', [PosController::class, 'recallHeldCart'])->name('pos.recall-held-cart');
         Route::delete('/pos/held-cart/{heldCart}', [PosController::class, 'deleteHeldCart'])->name('pos.delete-held-cart');
 
         // Shift management

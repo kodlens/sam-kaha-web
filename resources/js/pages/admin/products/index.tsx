@@ -116,6 +116,7 @@ export default function ProductsIndex({
         requires_prescription: boolean;
         is_vatable: boolean;
         sc_pwd_discountable: boolean;
+        track_batch_expiry: boolean;
         reorder_level: number;
         storage_conditions: string;
         description: string;
@@ -141,6 +142,7 @@ export default function ProductsIndex({
         requires_prescription: false,
         is_vatable: true,
         sc_pwd_discountable: true,
+        track_batch_expiry: true,
         reorder_level: 20,
         storage_conditions: 'Store below 30°C',
         description: '',
@@ -214,6 +216,7 @@ export default function ProductsIndex({
             requires_prescription: false,
             is_vatable: true,
             sc_pwd_discountable: isMed || presetType === 'medical_supply',
+            track_batch_expiry: isMed,
             reorder_level: 20,
             storage_conditions: 'Store below 30°C',
             description: '',
@@ -271,6 +274,7 @@ export default function ProductsIndex({
             requires_prescription: product.requires_prescription,
             is_vatable: product.is_vatable,
             sc_pwd_discountable: product.sc_pwd_discountable,
+            track_batch_expiry: product.track_batch_expiry ?? (product.product_type === 'medicine'),
             reorder_level: product.reorder_level,
             storage_conditions: product.storage_conditions || '',
             description: product.description || '',
@@ -537,29 +541,56 @@ export default function ProductsIndex({
                 const baseUnitName = record.base_unit?.unit_of_measure?.short_code || 'pcs';
                 const isOutOfStock = stock <= 0;
                 const isLowStock = stock <= record.reorder_level;
+                const usesFefo = record.track_batch_expiry ?? (record.product_type === 'medicine');
 
                 return (
                     <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                             <span className={`font-mono font-bold text-xs ${
                                 isOutOfStock ? 'text-red-600' : isLowStock ? 'text-amber-600' : 'text-emerald-700'
                             }`}>
                                 {stock.toLocaleString()} {baseUnitName}
                             </span>
+                            <Tag color={usesFefo ? 'gold' : 'default'} className="text-[10px] m-0 px-1 py-0 font-semibold">
+                                {usesFefo ? 'FEFO' : 'Simple'}
+                            </Tag>
                             {isOutOfStock ? (
                                 <Tag color="error" className="text-[10px] m-0 px-1 py-0">Out of Stock</Tag>
                             ) : isLowStock ? (
                                 <Tag color="warning" className="text-[10px] m-0 px-1 py-0">Low Stock</Tag>
                             ) : null}
                         </div>
-                        <Button
-                            size="small"
-                            type="dashed"
-                            onClick={() => openStockModal(record)}
-                            className="text-[11px] h-6 px-2 text-slate-600 hover:text-emerald-700 hover:border-emerald-500 w-fit"
-                        >
-                            Update Qty
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                            {usesFefo ? (
+                                <Link href={`/admin/batches?product_id=${record.id}`}>
+                                    <Button
+                                        size="small"
+                                        type="dashed"
+                                        className="text-[11px] h-6 px-2 text-amber-700 border-amber-300 hover:border-amber-500"
+                                    >
+                                        FEFO Batches
+                                    </Button>
+                                </Link>
+                            ) : (
+                                <Button
+                                    size="small"
+                                    type="dashed"
+                                    onClick={() => openStockModal(record)}
+                                    className="text-[11px] h-6 px-2 text-slate-600 hover:text-emerald-700 hover:border-emerald-500"
+                                >
+                                    Update Qty
+                                </Button>
+                            )}
+                            <Link href={`/admin/inventory-adjustments?product_id=${record.id}`}>
+                                <Button
+                                    size="small"
+                                    type="text"
+                                    className="text-[11px] h-6 px-1.5 text-emerald-700 hover:bg-emerald-50 font-semibold"
+                                >
+                                    Stock Card
+                                </Button>
+                            </Link>
+                        </div>
                     </div>
                 );
             },
@@ -804,6 +835,7 @@ export default function ProductsIndex({
                                     category_id: nextDefaultCat ? nextDefaultCat.id : null,
                                     category: nextDefaultCat ? nextDefaultCat.name : '',
                                     sc_pwd_discountable: newType === 'medicine' || newType === 'medical_supply',
+                                    track_batch_expiry: newType === 'medicine',
                                     classification: newType === 'medicine' ? 'otc' : 'general',
                                     requires_prescription: false,
                                 }));
@@ -1042,6 +1074,24 @@ export default function ProductsIndex({
                                 ℹ️ Standard groceries and toiletries are excluded from the 20% Senior/PWD medicine discount per BIR/DTI regulations.
                             </div>
                         )}
+
+                        <div className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200">
+                            <div>
+                                <span className="font-bold text-xs text-slate-800 block">
+                                    Track Batch & Expiry Dates (FEFO Mode)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                    {data.track_batch_expiry
+                                        ? 'ON — Requires Lot No. & Expiry Date via Batches & Expiry (standard for Medicines & perishable goods like milk formula).'
+                                        : 'OFF — Uses Simple Stock In/Out without lot or expiry dates (ideal for standard groceries, toiletries & supplies).'}
+                                </span>
+                            </div>
+                            <Switch
+                                checked={data.track_batch_expiry}
+                                onChange={(val) => setData('track_batch_expiry', val)}
+                                className={data.track_batch_expiry ? 'bg-emerald-600' : 'bg-slate-300'}
+                            />
+                        </div>
                     </div>
 
                     {/* SECTION 3: MULTI-UNIT PACKAGING & PRICE MATRIX */}

@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Models\ProductBatch;
+use App\Models\StockMovement;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -91,11 +93,12 @@ class BatchController extends Controller
 
         $quarantinedCount = ProductBatch::where('status', 'quarantined')->count();
 
-        // Available products for stock-in dropdown
+        // Available FEFO-tracked products (medicines & perishable goods) for batch receiving dropdown
         $products = Product::active()
+            ->where('track_batch_expiry', true)
             ->with('baseUnit.unitOfMeasure')
             ->orderBy('brand_name', 'asc')
-            ->get(['id', 'brand_name', 'generic_name', 'dosage_strength', 'sku', 'product_type']);
+            ->get(['id', 'brand_name', 'generic_name', 'dosage_strength', 'sku', 'product_type', 'track_batch_expiry']);
 
         return Inertia::render('admin/batches/index', [
             'batches' => $batches,
@@ -146,20 +149,52 @@ class BatchController extends Controller
             $status = 'near_expiry';
         }
 
-        ProductBatch::create([
-            'product_id' => $validated['product_id'],
-            'batch_number' => strtoupper($validated['batch_number']),
-            'expiry_date' => $validated['expiry_date'],
-            'manufacturing_date' => $validated['manufacturing_date'] ?? null,
-            'received_date' => $validated['received_date'] ?? Carbon::now()->toDateString(),
-            'quantity_received' => $validated['quantity_received'],
-            'quantity_remaining' => $validated['quantity_received'], // Initially all remaining
-            'unit_cost' => $validated['unit_cost'],
-            'supplier_name' => $validated['supplier_name'] ?? null,
-            'supplier_invoice_no' => $validated['supplier_invoice_no'] ?? null,
-            'status' => $status,
-            'notes' => $validated['notes'] ?? null,
-        ]);
+        DB::transaction(function () use ($validated, $status, $request) {
+            $product = Product::with('baseUnit')->findOrFail($validated['product_id']);
+            $today = Carbon::now()->toDateString();
+
+            $balanceBefore = (int) ProductBatch::where('product_id', $product->id)
+                ->whereIn('status', ['active', 'near_expiry'])
+                ->where('quantity_remaining', '>', 0)
+                ->where('expiry_date', '>', $today)
+                ->sum('quantity_remaining');
+
+            $qtyReceived = (int) $validated['quantity_received'];
+
+            $batch = ProductBatch::create([
+                'product_id' => $validated['product_id'],
+                'batch_number' => strtoupper($validated['batch_number']),
+                'expiry_date' => $validated['expiry_date'],
+                'manufacturing_date' => $validated['manufacturing_date'] ?? null,
+                'received_date' => $validated['received_date'] ?? $today,
+                'quantity_received' => $qtyReceived,
+                'quantity_remaining' => $qtyReceived,
+                'unit_cost' => $validated['unit_cost'],
+                'supplier_name' => $validated['supplier_name'] ?? null,
+                'supplier_invoice_no' => $validated['supplier_invoice_no'] ?? null,
+                'status' => $status,
+                'notes' => $validated['notes'] ?? null,
+            ]);
+
+            $refId = ! empty($validated['supplier_invoice_no'])
+                ? $validated['supplier_invoice_no']
+                : ('RCV-' . Carbon::now()->format('Ymd-His'));
+
+            StockMovement::create([
+                'product_id' => $product->id,
+                'product_batch_id' => $batch->id,
+                'unit_of_measure_id' => $product->baseUnit?->unit_of_measure_id,
+                'movement_type' => 'purchase_receiving',
+                'quantity' => $qtyReceived,
+                'quantity_in_base_units' => $qtyReceived,
+                'balance_before' => $balanceBefore,
+                'balance_after' => $balanceBefore + $qtyReceived,
+                'reference_type' => 'batch_receive',
+                'reference_id' => $refId,
+                'user_id' => $request->user()?->id,
+                'notes' => $validated['notes'] ?? ("Received Batch {$batch->batch_number}" . ($batch->supplier_name ? " from {$batch->supplier_name}" : '')),
+            ]);
+        });
 
         return redirect()->back()->with('success', "Stock received for Batch '{$validated['batch_number']}' successfully.");
     }
@@ -215,13 +250,49 @@ class BatchController extends Controller
             'reason' => ['required', 'string', 'max:255'],
         ]);
 
-        $prev = $batch->quantity_remaining;
-        $diff = $validated['quantity_remaining'] - $prev;
+        $prev = (int) $batch->quantity_remaining;
+        $newQty = (int) $validated['quantity_remaining'];
+        $diff = $newQty - $prev;
 
-        $batch->update([
-            'quantity_remaining' => $validated['quantity_remaining'],
-            'notes' => trim(($batch->notes ? "{$batch->notes}\n" : '') . "[" . now()->format('Y-m-d H:i') . "] Adjusted from {$prev} to {$validated['quantity_remaining']} ({$validated['reason']})"),
-        ]);
+        if ($diff !== 0) {
+            DB::transaction(function () use ($batch, $prev, $newQty, $diff, $validated, $request) {
+                $product = Product::with('baseUnit')->findOrFail($batch->product_id);
+                $today = Carbon::now()->toDateString();
+
+                $overallBefore = (int) ProductBatch::where('product_id', $product->id)
+                    ->whereIn('status', ['active', 'near_expiry'])
+                    ->where('quantity_remaining', '>', 0)
+                    ->where('expiry_date', '>', $today)
+                    ->sum('quantity_remaining');
+
+                $batch->update([
+                    'quantity_remaining' => $newQty,
+                    'status' => $newQty <= 0 && $batch->status !== 'expired' && $batch->status !== 'quarantined' ? 'depleted' : $batch->status,
+                    'notes' => trim(($batch->notes ? "{$batch->notes}\n" : '') . '[' . now()->format('Y-m-d H:i') . "] Adjusted from {$prev} to {$newQty} ({$validated['reason']})"),
+                ]);
+
+                $overallAfter = (int) ProductBatch::where('product_id', $product->id)
+                    ->whereIn('status', ['active', 'near_expiry'])
+                    ->where('quantity_remaining', '>', 0)
+                    ->where('expiry_date', '>', $today)
+                    ->sum('quantity_remaining');
+
+                StockMovement::create([
+                    'product_id' => $product->id,
+                    'product_batch_id' => $batch->id,
+                    'unit_of_measure_id' => $product->baseUnit?->unit_of_measure_id,
+                    'movement_type' => $diff > 0 ? 'adjustment_in' : 'adjustment_out',
+                    'quantity' => abs($diff),
+                    'quantity_in_base_units' => $diff,
+                    'balance_before' => $overallBefore,
+                    'balance_after' => $overallAfter,
+                    'reference_type' => 'batch_adjustment',
+                    'reference_id' => 'BADJ-' . now()->format('Ymd-His'),
+                    'user_id' => $request->user()?->id,
+                    'notes' => "Batch {$batch->batch_number}: {$validated['reason']}",
+                ]);
+            });
+        }
 
         return redirect()->back()->with('success', "Stock adjusted by {$diff} units for Batch '{$batch->batch_number}'.");
     }
