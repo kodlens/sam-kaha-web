@@ -1,372 +1,544 @@
-import React, { useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
-    Layout,
+    ArrowLeftRight,
+    Boxes,
+    ChevronRight,
+    Clock,
+    FileSpreadsheet,
+    FolderTree,
+    LayoutDashboard,
+    LogOut,
     Menu,
-    Button,
-    Avatar,
-    Dropdown,
-    Tag,
-    Breadcrumb,
-    Drawer,
-} from 'antd';
-import type { MenuProps } from 'antd';
-import {
-    DashboardOutlined,
-    AppstoreOutlined,
-    TagsOutlined,
-    MedicineBoxOutlined,
-    HistoryOutlined,
-    SwapOutlined,
-    PercentageOutlined,
-    ClockCircleOutlined,
-    TeamOutlined,
-    FileTextOutlined,
-    ShoppingCartOutlined,
-    SettingOutlined,
-    LogoutOutlined,
-    HomeOutlined,
-    MenuFoldOutlined,
-    MenuUnfoldOutlined,
-    CloseOutlined,
-} from '@ant-design/icons';
+    Package,
+    PanelLeftClose,
+    PanelLeftOpen,
+    Percent,
+    Pill,
+    Settings,
+    ShoppingCart,
+    Users,
+    X,
+} from 'lucide-react';
 import PharmaLogo from '@/components/pharma-logo';
 import type { BreadcrumbItem, User } from '@/types';
-import { home } from '@/routes';
-
-const { Header, Sider, Content } = Layout;
 
 export interface AdminLayoutProps {
     children: React.ReactNode;
     breadcrumbs?: BreadcrumbItem[];
 }
 
-export default function AdminLayout({
-    children,
-    breadcrumbs = [],
-}: AdminLayoutProps) {
-    const [collapsed, setCollapsed] = useState(false);
-    const [mobileOpen, setMobileOpen] = useState(false);
-    const [isMobileScreen, setIsMobileScreen] = useState(() =>
-        typeof window !== 'undefined' ? window.innerWidth < 1024 : false
-    );
+interface NavItem {
+    key: string;
+    label: string;
+    href?: string;
+    icon: React.ComponentType<{ className?: string }>;
+    disabled?: boolean;
+    badge?: string;
+}
 
-    useEffect(() => {
-        const handleResize = () => {
-            const mobile = window.innerWidth < 1024;
-            setIsMobileScreen(mobile);
-            if (!mobile) {
-                setMobileOpen(false);
-            }
-        };
-        handleResize();
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
+interface NavSection {
+    title: string;
+    items: NavItem[];
+}
 
-    const handleToggleSidebar = () => {
-        if (isMobileScreen) {
-            setMobileOpen((prev) => !prev);
-        } else {
-            setCollapsed((prev) => !prev);
+const NAV_SECTIONS: NavSection[] = [
+    {
+        title: 'Overview',
+        items: [
+            {
+                key: '/admin/dashboard',
+                label: 'Dashboard',
+                href: '/admin/dashboard',
+                icon: LayoutDashboard,
+            },
+            {
+                key: '/cashier/pos',
+                label: 'POS Terminal',
+                href: '/cashier/pos',
+                icon: ShoppingCart,
+            },
+        ],
+    },
+    {
+        title: 'Catalog & Stock',
+        items: [
+            {
+                key: '/admin/uom',
+                label: 'Units of Measure',
+                href: '/admin/uom',
+                icon: Boxes,
+            },
+            {
+                key: '/admin/categories',
+                label: 'Categories',
+                href: '/admin/categories',
+                icon: FolderTree,
+            },
+            {
+                key: '/admin/products',
+                label: 'Product Masterlist',
+                href: '/admin/products',
+                icon: Pill,
+            },
+            {
+                key: '/admin/batches',
+                label: 'Batches & Expiry',
+                href: '/admin/batches',
+                icon: Package,
+            },
+            {
+                key: '/admin/inventory-adjustments',
+                label: 'Stock In / Out',
+                href: '/admin/inventory-adjustments',
+                icon: ArrowLeftRight,
+            },
+        ],
+    },
+    {
+        title: 'Operations & Reports',
+        items: [
+            {
+                key: '/admin/discounts',
+                label: 'SC / PWD Discounts',
+                href: '/admin/discounts',
+                icon: Percent,
+            },
+            {
+                key: '/admin/shifts',
+                label: 'Cashier Shifts (X/Z)',
+                href: '/admin/shifts',
+                icon: Clock,
+            },
+            {
+                key: '/admin/reports',
+                label: 'Sales & Print Reports',
+                href: '/admin/reports',
+                icon: FileSpreadsheet,
+            },
+            {
+                key: '/admin/staff',
+                label: 'Staff & Cashiers',
+                icon: Users,
+                disabled: true,
+                badge: 'Soon',
+            },
+        ],
+    },
+];
+
+interface AdminShellContextValue {
+    setBreadcrumbs: (items: BreadcrumbItem[]) => void;
+}
+
+const AdminShellContext = createContext<AdminShellContextValue | null>(null);
+
+const SIDEBAR_STORAGE_KEY = 'sam_admin_sidebar_collapsed';
+
+function areBreadcrumbsEqual(a: BreadcrumbItem[], b: BreadcrumbItem[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (a[i].title !== b[i].title || a[i].href !== b[i].href) {
+            return false;
         }
-    };
+    }
+    return true;
+}
+
+export function AdminShell({
+    children,
+    initialBreadcrumbs = [],
+}: {
+    children: React.ReactNode;
+    initialBreadcrumbs?: BreadcrumbItem[];
+}) {
+    const [collapsed, setCollapsed] = useState<boolean>(() => {
+        if (typeof window === 'undefined') return false;
+        return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+    });
+    const [mobileOpen, setMobileOpen] = useState<boolean>(false);
+    const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
+    const [breadcrumbs, setBreadcrumbsState] = useState<BreadcrumbItem[]>(initialBreadcrumbs);
+    const userMenuRef = useRef<HTMLDivElement>(null);
 
     const page = usePage<{ auth?: { user?: User } }>();
     const user = page.props.auth?.user;
+    const activePath = page.url.split('?')[0];
+
+    const setBreadcrumbs = React.useCallback((next: BreadcrumbItem[]) => {
+        setBreadcrumbsState((prev) => (areBreadcrumbsEqual(prev, next) ? prev : next));
+    }, []);
+
+    const toggleDesktopCollapsed = () => {
+        setCollapsed((prev) => {
+            const next = !prev;
+            if (typeof window !== 'undefined') {
+                window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+            }
+            return next;
+        });
+    };
+
+    // Close mobile menu automatically on route navigation
+    useEffect(() => {
+        setMobileOpen(false);
+        setUserMenuOpen(false);
+    }, [activePath]);
+
+    // Lightweight outside-click handler only while user dropdown is open
+    useEffect(() => {
+        if (!userMenuOpen) return;
+        const handleClickOutside = (e: MouseEvent) => {
+            if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+                setUserMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [userMenuOpen]);
 
     const handleLogout = () => {
+        setUserMenuOpen(false);
         router.post('/logout');
     };
 
-    const sidebarMenuItems: MenuProps['items'] = [
-        {
-            key: '/admin/dashboard',
-            icon: <DashboardOutlined className="text-emerald-400" />,
-            label: <Link href="/admin/dashboard" onClick={() => setMobileOpen(false)}>Dashboard Overview</Link>,
-        },
-        {
-            key: '/cashier/pos',
-            icon: <ShoppingCartOutlined className="text-teal-400" />,
-            label: <Link href="/cashier/pos" onClick={() => setMobileOpen(false)}>Open POS Terminal</Link>,
-        },
-        { type: 'divider' },
-        {
-            key: '/admin/uom',
-            icon: <AppstoreOutlined className="text-sky-400" />,
-            label: <Link href="/admin/uom" onClick={() => setMobileOpen(false)}>Units of Measure (UOM)</Link>,
-        },
-        {
-            key: '/admin/categories',
-            icon: <TagsOutlined className="text-teal-400" />,
-            label: <Link href="/admin/categories" onClick={() => setMobileOpen(false)}>Product Categories</Link>,
-        },
-        {
-            key: '/admin/products',
-            icon: <MedicineBoxOutlined className="text-emerald-400" />,
-            label: <Link href="/admin/products" onClick={() => setMobileOpen(false)}>Product Masterlist</Link>,
-        },
-        {
-            key: '/admin/batches',
-            icon: <HistoryOutlined className="text-amber-400" />,
-            label: <Link href="/admin/batches" onClick={() => setMobileOpen(false)}>Batches & Expiry (FEFO)</Link>,
-        },
-        {
-            key: '/admin/inventory-adjustments',
-            icon: <SwapOutlined className="text-lime-400" />,
-            label: <Link href="/admin/inventory-adjustments" onClick={() => setMobileOpen(false)}>Stock In/Out & Ledger</Link>,
-        },
-        {
-            key: '/admin/discounts',
-            icon: <PercentageOutlined className="text-purple-400" />,
-            label: <Link href="/admin/discounts" onClick={() => setMobileOpen(false)}>Senior / PWD Discounts</Link>,
-        },
-        {
-            key: '/admin/shifts',
-            icon: <ClockCircleOutlined className="text-cyan-400" />,
-            label: <Link href="/admin/shifts" onClick={() => setMobileOpen(false)}>Cashier Shifts (X/Z)</Link>,
-        },
-        {
-            key: '/admin/staff',
-            icon: <TeamOutlined className="text-blue-400" />,
-            label: <span className="text-zinc-400 cursor-not-allowed" onClick={() => setMobileOpen(false)}>Staff & Cashiers</span>,
-        },
-        {
-            key: '/admin/reports',
-            icon: <FileTextOutlined className="text-rose-400" />,
-            label: <span className="text-zinc-400 cursor-not-allowed" onClick={() => setMobileOpen(false)}>BIR & FDA Reports</span>,
-        },
-        { type: 'divider' },
-        {
-            key: '/settings/profile',
-            icon: <SettingOutlined />,
-            label: <Link href="/settings/profile" onClick={() => setMobileOpen(false)}>System Settings</Link>,
-        },
-    ];
+    const isItemActive = (key: string): boolean => {
+        return activePath === key || activePath.startsWith(`${key}/`);
+    };
 
-    const userDropdownItems: MenuProps['items'] = [
-        {
-            key: 'info',
-            label: (
-                <div className="py-1 px-1">
-                    <p className="font-bold text-slate-800 text-sm m-0 leading-tight">{user?.name}</p>
-                    <p className="text-xs text-slate-500 m-0 mt-0.5">{user?.email}</p>
-                    <div className="mt-1.5">
-                        <Tag color="geekblue" className="text-[10px] font-bold m-0 uppercase">
-                            Pharmacy Admin
-                        </Tag>
-                    </div>
-                </div>
-            ),
-            disabled: true,
-        },
-        { type: 'divider' },
-        {
-            key: 'settings',
-            icon: <SettingOutlined />,
-            label: <Link href="/settings/profile">System Settings</Link>,
-        },
-        {
-            key: 'pos-link',
-            icon: <ShoppingCartOutlined />,
-            label: <Link href="/cashier/pos">Launch POS</Link>,
-        },
-        { type: 'divider' },
-        {
-            key: 'logout',
-            icon: <LogoutOutlined className="text-red-500" />,
-            label: <span className="text-red-600 font-semibold">Sign Out</span>,
-            onClick: handleLogout,
-        },
-    ];
-
-    const renderSidebarInner = (isDrawer: boolean = false) => (
-        <div className="flex flex-col h-full bg-[#18181b]">
-            {/* BRAND HEADER */}
-            <div className="h-16 px-4 flex items-center justify-between border-b border-zinc-800 shrink-0">
+    const renderNavContent = (isCompact: boolean, isMobileDrawer: boolean = false) => (
+        <div className="flex h-full flex-col bg-white select-none">
+            {/* Brand Header */}
+            <div
+                className={`flex h-16 shrink-0 items-center border-b border-slate-100 ${
+                    isCompact ? 'justify-center px-2' : 'justify-between px-4'
+                }`}
+            >
                 <Link
                     href="/admin/dashboard"
-                    onClick={() => isDrawer && setMobileOpen(false)}
-                    className="flex items-center gap-2 overflow-hidden"
+                    onClick={() => isMobileDrawer && setMobileOpen(false)}
+                    className="flex items-center overflow-hidden"
                 >
-                    <PharmaLogo variant="light" collapsed={!isDrawer && collapsed} />
+                    <PharmaLogo variant="dark" collapsed={isCompact} />
                 </Link>
 
-                {isDrawer ? (
-                    <Button
-                        type="text"
-                        icon={<CloseOutlined className="text-zinc-400 hover:text-white" />}
+                {isMobileDrawer && (
+                    <button
+                        type="button"
                         onClick={() => setMobileOpen(false)}
-                        className="flex items-center justify-center p-1 h-8 w-8"
-                    />
-                ) : null}
+                        aria-label="Close navigation menu"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                        <X className="h-4 w-4" />
+                    </button>
+                )}
             </div>
 
-            {(!collapsed || isDrawer) ? (
-                <div className="px-4 py-2 mx-3 my-3 bg-emerald-950/40 rounded-xl border border-emerald-900/60 text-white shrink-0">
-                    <div className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider">
-                        Pharmacy Administration
-                    </div>
-                    <div className="text-xs text-zinc-300 font-semibold mt-0.5">
-                        Central Management Hub
-                    </div>
-                </div>
-            ) : null}
+            {/* Navigation Links */}
+            <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-5">
+                {NAV_SECTIONS.map((section) => (
+                    <div key={section.title}>
+                        {!isCompact && (
+                            <div className="px-2.5 pb-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                                {section.title}
+                            </div>
+                        )}
 
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-2">
-                <Menu
-                    theme="dark"
-                    mode="inline"
-                    selectedKeys={[page.url.split('?')[0]]}
-                    items={sidebarMenuItems}
-                    style={{ backgroundColor: 'transparent' }}
-                    className="border-none font-semibold text-sm"
-                />
+                        <ul className="space-y-0.5 m-0 p-0 list-none">
+                            {section.items.map((item) => {
+                                const Icon = item.icon;
+                                const active = isItemActive(item.key);
+
+                                if (item.disabled || !item.href) {
+                                    return (
+                                        <li key={item.key}>
+                                            <span
+                                                title={isCompact ? `${item.label} (Coming Soon)` : undefined}
+                                                className={`flex items-center rounded-lg py-2 text-[13px] font-medium text-slate-400/80 cursor-not-allowed ${
+                                                    isCompact ? 'justify-center px-2' : 'justify-between px-2.5'
+                                                }`}
+                                            >
+                                                <span className="flex items-center gap-2.5 truncate">
+                                                    <Icon className="h-[17px] w-[17px] shrink-0 text-slate-300" />
+                                                    {!isCompact && <span className="truncate">{item.label}</span>}
+                                                </span>
+                                                {!isCompact && item.badge && (
+                                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400 uppercase">
+                                                        {item.badge}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </li>
+                                    );
+                                }
+
+                                return (
+                                    <li key={item.key}>
+                                        <Link
+                                            href={item.href}
+                                            prefetch={item.href.startsWith('/admin/') ? 'hover' : false}
+                                            title={isCompact ? item.label : undefined}
+                                            onClick={() => isMobileDrawer && setMobileOpen(false)}
+                                            className={`group flex items-center rounded-lg py-2 text-[13px] transition-colors ${
+                                                isCompact ? 'justify-center px-2' : 'gap-2.5 px-2.5'
+                                            } ${
+                                                active
+                                                    ? 'bg-emerald-50 font-semibold text-emerald-700 ring-1 ring-emerald-500/15'
+                                                    : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                            }`}
+                                        >
+                                            <Icon
+                                                className={`h-[17px] w-[17px] shrink-0 transition-colors ${
+                                                    active
+                                                        ? 'text-emerald-600'
+                                                        : 'text-slate-400 group-hover:text-slate-600'
+                                                }`}
+                                            />
+                                            {!isCompact && <span className="truncate">{item.label}</span>}
+                                        </Link>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </div>
+                ))}
+            </nav>
+
+            {/* Bottom System Settings Link */}
+            <div className="shrink-0 border-t border-slate-100 p-3">
+                <Link
+                    href="/settings/profile"
+                    title={isCompact ? 'System Settings' : undefined}
+                    onClick={() => isMobileDrawer && setMobileOpen(false)}
+                    className={`group flex items-center rounded-lg py-2 text-[13px] transition-colors ${
+                        isCompact ? 'justify-center px-2' : 'gap-2.5 px-2.5'
+                    } ${
+                        isItemActive('/settings')
+                            ? 'bg-emerald-50 font-semibold text-emerald-700 ring-1 ring-emerald-500/15'
+                            : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                >
+                    <Settings
+                        className={`h-[17px] w-[17px] shrink-0 ${
+                            isItemActive('/settings')
+                                ? 'text-emerald-600'
+                                : 'text-slate-400 group-hover:text-slate-600'
+                        }`}
+                    />
+                    {!isCompact && <span className="truncate">System Settings</span>}
+                </Link>
             </div>
         </div>
     );
 
-    const siderWidth = collapsed ? 80 : 250;
-
     return (
-        <Layout hasSider={!isMobileScreen} className="min-h-screen bg-slate-100 font-sans w-full overflow-x-clip">
-            {/* DESKTOP SIDEBAR (FIXED TO VIEWPORT FULL HEIGHT) */}
-            {!isMobileScreen && (
-                <Sider
-                    trigger={null}
-                    collapsible
-                    collapsed={collapsed}
-                    width={250}
-                    collapsedWidth={80}
-                    style={{
-                        backgroundColor: '#18181b',
-                        height: '100vh',
-                        position: 'fixed',
-                        top: 0,
-                        bottom: 0,
-                        left: 0,
-                    }}
-                    className="shadow-md z-30 border-r border-zinc-800"
+        <AdminShellContext.Provider value={{ setBreadcrumbs }}>
+            <div className="min-h-screen w-full bg-[#F8FAFC] print:bg-white font-sans text-slate-900">
+                {/* DESKTOP SIDEBAR (CSS-DRIVEN, ZERO JS RESIZE LISTENER) */}
+                <aside
+                    className={`fixed inset-y-0 left-0 z-30 hidden lg:flex flex-col border-r border-slate-200/80 bg-white transition-[width] duration-200 ease-out print:hidden ${
+                        collapsed ? 'w-[72px]' : 'w-[244px]'
+                    }`}
                 >
-                    {renderSidebarInner(false)}
-                </Sider>
-            )}
+                    {renderNavContent(collapsed, false)}
+                </aside>
 
-            {/* MOBILE DRAWER */}
-            <Drawer
-                placement="left"
-                open={mobileOpen}
-                onClose={() => setMobileOpen(false)}
-                width={280}
-                styles={{
-                    body: { padding: 0, backgroundColor: '#18181b', height: '100%' },
-                    header: { display: 'none' },
-                }}
-            >
-                {renderSidebarInner(true)}
-            </Drawer>
-
-            {/* MAIN CONTENT AREA */}
-            <Layout
-                style={{
-                    marginLeft: isMobileScreen ? 0 : siderWidth,
-                    transition: 'margin-left 0.2s ease',
-                }}
-                className="flex flex-col flex-1 min-h-screen min-w-0 w-full overflow-x-clip bg-slate-100"
-            >
-                <Header
-                    style={{ backgroundColor: '#ffffff', lineHeight: 'normal' }}
-                    className="sticky top-0 z-20 flex items-center justify-between h-16 px-3 sm:px-6 border-b border-slate-200/90 shadow-xs w-full"
-                >
-                    <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-                        {/* Sidebar Toggle */}
-                        <Button
-                            type="text"
-                            icon={
-                                isMobileScreen ? (
-                                    <MenuUnfoldOutlined className="text-lg" />
-                                ) : collapsed ? (
-                                    <MenuUnfoldOutlined className="text-base" />
-                                ) : (
-                                    <MenuFoldOutlined className="text-base" />
-                                )
-                            }
-                            onClick={handleToggleSidebar}
-                            title={isMobileScreen ? 'Open Navigation Menu' : collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-                            aria-label="Toggle Sidebar Menu"
-                            className="text-slate-700 hover:text-slate-900 flex items-center justify-center p-2 rounded-lg"
+                {/* MOBILE DRAWER (ONLY MOUNTED WHEN OPEN) */}
+                {mobileOpen && (
+                    <div className="fixed inset-0 z-40 flex lg:hidden print:hidden">
+                        <div
+                            className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1px]"
+                            onClick={() => setMobileOpen(false)}
                         />
+                        <aside className="relative z-10 flex h-full w-[264px] max-w-[82vw] flex-col border-r border-slate-200 bg-white shadow-xl">
+                            {renderNavContent(false, true)}
+                        </aside>
+                    </div>
+                )}
 
-                        {isMobileScreen && (
-                            <div className="flex items-center">
+                {/* MAIN WORKSPACE */}
+                <div
+                    className={`flex min-h-screen flex-col transition-[padding-left] duration-200 ease-out print:!pl-0 ${
+                        collapsed ? 'lg:pl-[72px]' : 'lg:pl-[244px]'
+                    }`}
+                >
+                    {/* MINIMALIST TOP HEADER */}
+                    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 sm:px-6 backdrop-blur-xs print:hidden">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            {/* Mobile Hamburger */}
+                            <button
+                                type="button"
+                                onClick={() => setMobileOpen(true)}
+                                aria-label="Open navigation menu"
+                                className="flex lg:hidden h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                            >
+                                <Menu className="h-5 w-5" />
+                            </button>
+
+                            {/* Desktop Collapse Toggle */}
+                            <button
+                                type="button"
+                                onClick={toggleDesktopCollapsed}
+                                title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                                aria-label="Toggle sidebar width"
+                                className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+                            >
+                                {collapsed ? (
+                                    <PanelLeftOpen className="h-4 w-4" />
+                                ) : (
+                                    <PanelLeftClose className="h-4 w-4" />
+                                )}
+                            </button>
+
+                            <div className="flex lg:hidden items-center">
                                 <Link href="/admin/dashboard" className="flex items-center">
                                     <PharmaLogo variant="dark" collapsed={true} />
                                 </Link>
                             </div>
-                        )}
 
-                        <div className="hidden sm:block min-w-0">
-                            <Breadcrumb
-                                items={[
-                                    {
-                                        href: '/admin/dashboard',
-                                        title: (
-                                            <span className="flex items-center gap-1 font-semibold text-slate-500">
-                                                <HomeOutlined />
-                                                <span>Admin</span>
-                                            </span>
-                                        ),
-                                    },
-                                    ...breadcrumbs.map((b) => ({
-                                        href: typeof b.href === 'string' ? b.href : undefined,
-                                        title: <span className="font-semibold text-slate-800">{b.title}</span>,
-                                    })),
-                                ]}
-                            />
-                        </div>
-                    </div>
-
-                    {/* TOPBAR RIGHT ACTIONS */}
-                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                        <Link href="/cashier/pos">
-                            <Button
-                                type="primary"
-                                icon={<ShoppingCartOutlined />}
-                                className="bg-emerald-600 hover:bg-emerald-700 border-none font-semibold text-xs h-9 rounded-lg shadow-sm"
+                            {/* Minimalist Breadcrumb */}
+                            <nav
+                                aria-label="Breadcrumb"
+                                className="hidden sm:flex items-center gap-1.5 text-[13px] min-w-0 truncate"
                             >
-                                <span className="hidden md:inline">Open</span> POS Terminal
-                            </Button>
-                        </Link>
-
-                        <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block"></div>
-
-                        {/* User Profile Dropdown */}
-                        <Dropdown menu={{ items: userDropdownItems }} trigger={['click']} placement="bottomRight">
-                            <div className="flex items-center gap-2 sm:gap-3 cursor-pointer py-1 px-2 rounded-xl hover:bg-slate-100 transition-colors select-none">
-                                <Avatar
-                                    src={user?.avatar}
-                                    className="bg-emerald-700 text-white font-bold ring-2 ring-emerald-500/20 shrink-0"
+                                <Link
+                                    href="/admin/dashboard"
+                                    className="font-medium text-slate-400 hover:text-emerald-600 transition-colors"
                                 >
-                                    {user?.name ? user.name.charAt(0).toUpperCase() : 'A'}
-                                </Avatar>
-                                <div className="hidden md:block text-left leading-tight">
-                                    <span className="text-xs font-bold text-slate-800 block truncate max-w-[130px]">
-                                        {user?.name || 'Admin Pharmacist'}
-                                    </span>
-                                    <span className="text-[10px] text-emerald-600 font-bold block uppercase tracking-wider">
-                                        Admin
-                                    </span>
-                                </div>
-                            </div>
-                        </Dropdown>
-                    </div>
-                </Header>
+                                    Admin
+                                </Link>
+                                {breadcrumbs.map((crumb, idx) => {
+                                    const isLast = idx === breadcrumbs.length - 1;
+                                    const href = typeof crumb.href === 'string' ? crumb.href : undefined;
 
-                {/* CONTENT INJECTOR */}
-                <Content className="p-4 sm:p-6 lg:p-8 flex-1 w-full max-w-7xl mx-auto min-w-0">
-                    {children}
-                </Content>
-            </Layout>
-        </Layout>
+                                    return (
+                                        <React.Fragment key={`${crumb.title}-${idx}`}>
+                                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+                                            {href && !isLast ? (
+                                                <Link
+                                                    href={href}
+                                                    className="font-medium text-slate-500 hover:text-emerald-600 truncate"
+                                                >
+                                                    {crumb.title}
+                                                </Link>
+                                            ) : (
+                                                <span className="font-semibold text-slate-800 truncate">
+                                                    {crumb.title}
+                                                </span>
+                                            )}
+                                        </React.Fragment>
+                                    );
+                                })}
+                            </nav>
+                        </div>
+
+                        {/* Right Header Controls */}
+                        <div className="flex items-center gap-2.5 shrink-0">
+                            <Link
+                                href="/cashier/pos"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors shadow-2xs"
+                            >
+                                <ShoppingCart className="h-3.5 w-3.5" />
+                                <span className="hidden md:inline">Open</span> POS
+                            </Link>
+
+                            <div className="hidden sm:block h-5 w-px bg-slate-200/80" />
+
+                            {/* Lightweight User Dropdown */}
+                            <div className="relative" ref={userMenuRef}>
+                                <button
+                                    type="button"
+                                    onClick={() => setUserMenuOpen((prev) => !prev)}
+                                    className="flex items-center gap-2.5 rounded-xl py-1 px-2 hover:bg-slate-50 transition-colors cursor-pointer"
+                                >
+                                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-700 ring-1 ring-emerald-500/20">
+                                        {user?.name ? user.name.charAt(0).toUpperCase() : 'A'}
+                                    </div>
+                                    <div className="hidden md:block text-left leading-tight">
+                                        <span className="block max-w-[130px] truncate text-xs font-semibold text-slate-800">
+                                            {user?.name || 'Admin'}
+                                        </span>
+                                        <span className="block text-[10px] font-medium text-emerald-600">
+                                            Administrator
+                                        </span>
+                                    </div>
+                                </button>
+
+                                {userMenuOpen && (
+                                    <div className="absolute right-0 mt-2 w-56 origin-top-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg z-50">
+                                        <div className="px-2.5 py-2 border-b border-slate-100">
+                                            <p className="m-0 text-xs font-semibold text-slate-900 truncate">
+                                                {user?.name}
+                                            </p>
+                                            <p className="m-0 mt-0.5 text-[11px] text-slate-500 truncate">
+                                                {user?.email}
+                                            </p>
+                                            <span className="mt-1.5 inline-block rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                                Pharmacy Admin
+                                            </span>
+                                        </div>
+
+                                        <div className="py-1">
+                                            <Link
+                                                href="/settings/profile"
+                                                onClick={() => setUserMenuOpen(false)}
+                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                            >
+                                                <Settings className="h-3.5 w-3.5 text-slate-400" />
+                                                System Settings
+                                            </Link>
+                                            <Link
+                                                href="/cashier/pos"
+                                                onClick={() => setUserMenuOpen(false)}
+                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                            >
+                                                <ShoppingCart className="h-3.5 w-3.5 text-slate-400" />
+                                                Launch POS Terminal
+                                            </Link>
+                                        </div>
+
+                                        <div className="border-t border-slate-100 pt-1">
+                                            <button
+                                                type="button"
+                                                onClick={handleLogout}
+                                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                            >
+                                                <LogOut className="h-3.5 w-3.5" />
+                                                Sign Out
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* MAIN PAGE CONTENT */}
+                    <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 print:p-0 print:max-w-none min-w-0">
+                        {children}
+                    </main>
+                </div>
+            </div>
+        </AdminShellContext.Provider>
     );
+}
+
+/**
+ * Page-level wrapper: if rendered inside the persistent AdminShell (mounted once by Inertia),
+ * it syncs breadcrumbs without remounting the sidebar. Otherwise renders AdminShell directly.
+ */
+export default function AdminLayout({ children, breadcrumbs = [] }: AdminLayoutProps) {
+    const shell = useContext(AdminShellContext);
+
+    useEffect(() => {
+        if (shell) {
+            shell.setBreadcrumbs(breadcrumbs);
+        }
+    }, [shell, breadcrumbs]);
+
+    if (shell) {
+        return <>{children}</>;
+    }
+
+    return <AdminShell initialBreadcrumbs={breadcrumbs}>{children}</AdminShell>;
 }

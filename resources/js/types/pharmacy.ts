@@ -235,10 +235,11 @@ export type Transaction = {
     notes?: string | null;
     items?: TransactionItem[];
     prescription?: PrescriptionInfo | null;
+    discount_type?: DiscountType | null;
     cashier?: {
         id: number;
         name: string;
-        email: string;
+        email?: string;
     };
     created_at?: string;
     updated_at?: string;

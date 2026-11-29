@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\DiscountController;
 use App\Http\Controllers\Admin\InventoryAdjustmentController;
 use App\Http\Controllers\Admin\ProductController;
+use App\Http\Controllers\Admin\ReportController;
 use App\Http\Controllers\Admin\ShiftAuditController;
 use App\Http\Controllers\Admin\UnitOfMeasureController;
 use App\Http\Controllers\Cashier\PosController;
@@ -73,6 +74,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Module 6: Cashier Shifts & Cash Drawer Audit
         Route::get('/shifts', [ShiftAuditController::class, 'index'])->name('shifts.index');
         Route::post('/shifts/{shift}/force-close', [ShiftAuditController::class, 'forceClose'])->name('shifts.force-close');
+
+        // Module 8: Printable BIR & Management Reports
+        Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+        Route::get('/reports/sales/pdf', [ReportController::class, 'exportSalesPdf'])->name('reports.sales.pdf');
     });
 
     // Cashier module routes
