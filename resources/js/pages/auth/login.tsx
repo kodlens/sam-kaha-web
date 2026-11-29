@@ -68,41 +68,11 @@ export default function Login() {
                             Access your cashier shift terminal or admin management console.
                         </p>
                     </div>
-
-                    {/* QUICK DEMO LOGIN SHORTCUTS */}
-                    <div className="pt-4 space-y-2">
-                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-                            Quick-Fill Accounts (Password: a):
-                        </span>
-                        <div className="flex flex-wrap gap-2">
-                            <button
-                                type="button"
-                                onClick={() => quickFill('admin@localhost')}
-                                className="bg-white/10 hover:bg-white/20 text-white text-xs px-3 py-1.5 rounded-lg font-mono font-medium border border-white/15 transition-colors cursor-pointer"
-                            >
-                                Admin (Juan Dela Cruz)
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => quickFill('cashier1@localhost')}
-                                className="bg-white/10 hover:bg-white/20 text-white text-xs px-3 py-1.5 rounded-lg font-mono font-medium border border-white/15 transition-colors cursor-pointer"
-                            >
-                                Cashier 1 (Grace)
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => quickFill('cashier2@localhost')}
-                                className="bg-white/10 hover:bg-white/20 text-white text-xs px-3 py-1.5 rounded-lg font-mono font-medium border border-white/15 transition-colors cursor-pointer"
-                            >
-                                Cashier 2 (Carlo)
-                            </button>
-                        </div>
-                    </div>
                 </div>
 
                 <div className="relative z-10 pt-8 border-t border-slate-800 text-xs text-slate-400 flex items-center justify-between">
                     <span>SAM PHARMA POS Engine</span>
-                    <span className="font-semibold text-white">v1.0 (PH FDA Compliant)</span>
+                    <span className="font-semibold text-white">v1.0.1 (PH FDA Compliant)</span>
                 </div>
             </div>
 

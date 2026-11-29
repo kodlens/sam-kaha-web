@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
@@ -44,6 +45,7 @@ class Product extends Model
         'dosage_strength',
         'dosage_form',
         'category',
+        'category_id',
         'sku',
         'barcode',
         'classification',
@@ -62,11 +64,17 @@ class Product extends Model
         'sc_pwd_discountable' => 'boolean',
         'is_active' => 'boolean',
         'reorder_level' => 'integer',
+        'category_id' => 'integer',
     ];
 
     protected $appends = [
         'full_name',
     ];
+
+    public function productCategory(): BelongsTo
+    {
+        return $this->belongsTo(Category::class, 'category_id');
+    }
 
     public function units(): HasMany
     {

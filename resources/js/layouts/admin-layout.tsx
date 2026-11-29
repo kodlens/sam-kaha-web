@@ -14,6 +14,7 @@ import type { MenuProps } from 'antd';
 import {
     DashboardOutlined,
     AppstoreOutlined,
+    TagsOutlined,
     MedicineBoxOutlined,
     HistoryOutlined,
     PercentageOutlined,
@@ -93,6 +94,11 @@ export default function AdminLayout({
             key: '/admin/uom',
             icon: <AppstoreOutlined className="text-sky-400" />,
             label: <Link href="/admin/uom" onClick={() => setMobileOpen(false)}>Units of Measure (UOM)</Link>,
+        },
+        {
+            key: '/admin/categories',
+            icon: <TagsOutlined className="text-teal-400" />,
+            label: <Link href="/admin/categories" onClick={() => setMobileOpen(false)}>Product Categories</Link>,
         },
         {
             key: '/admin/products',
@@ -205,7 +211,7 @@ export default function AdminLayout({
                 <Menu
                     theme="dark"
                     mode="inline"
-                    defaultSelectedKeys={[window.location.pathname]}
+                    selectedKeys={[page.url.split('?')[0]]}
                     items={sidebarMenuItems}
                     style={{ backgroundColor: 'transparent' }}
                     className="border-none font-semibold text-sm"
@@ -214,9 +220,11 @@ export default function AdminLayout({
         </div>
     );
 
+    const siderWidth = collapsed ? 80 : 250;
+
     return (
-        <Layout hasSider={!isMobileScreen} className="min-h-screen bg-slate-100 font-sans w-full overflow-x-hidden">
-            {/* DESKTOP SIDEBAR */}
+        <Layout hasSider={!isMobileScreen} className="min-h-screen bg-slate-100 font-sans w-full overflow-x-clip">
+            {/* DESKTOP SIDEBAR (FIXED TO VIEWPORT FULL HEIGHT) */}
             {!isMobileScreen && (
                 <Sider
                     trigger={null}
@@ -227,11 +235,12 @@ export default function AdminLayout({
                     style={{
                         backgroundColor: '#18181b',
                         height: '100vh',
-                        position: 'sticky',
+                        position: 'fixed',
                         top: 0,
+                        bottom: 0,
                         left: 0,
                     }}
-                    className="shadow-md z-30 border-r border-zinc-800 flex flex-col shrink-0"
+                    className="shadow-md z-30 border-r border-zinc-800"
                 >
                     {renderSidebarInner(false)}
                 </Sider>
@@ -252,7 +261,13 @@ export default function AdminLayout({
             </Drawer>
 
             {/* MAIN CONTENT AREA */}
-            <Layout className="flex flex-col flex-1 min-w-0 w-full overflow-x-hidden">
+            <Layout
+                style={{
+                    marginLeft: isMobileScreen ? 0 : siderWidth,
+                    transition: 'margin-left 0.2s ease',
+                }}
+                className="flex flex-col flex-1 min-h-screen min-w-0 w-full overflow-x-clip bg-slate-100"
+            >
                 <Header
                     style={{ backgroundColor: '#ffffff', lineHeight: 'normal' }}
                     className="sticky top-0 z-20 flex items-center justify-between h-16 px-3 sm:px-6 border-b border-slate-200/90 shadow-xs w-full"
@@ -342,7 +357,7 @@ export default function AdminLayout({
                 </Header>
 
                 {/* CONTENT INJECTOR */}
-                <Content className="p-4 sm:p-6 lg:p-8 flex-1 w-full max-w-7xl mx-auto min-w-0 overflow-y-auto">
+                <Content className="p-4 sm:p-6 lg:p-8 flex-1 w-full max-w-7xl mx-auto min-w-0">
                     {children}
                 </Content>
             </Layout>

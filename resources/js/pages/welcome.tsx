@@ -111,7 +111,7 @@ export default function Welcome() {
                     </div>
 
                     {/* DEMO CREDENTIALS HELPER */}
-                    <div className="pt-4 max-w-xl mx-auto">
+                    {/* <div className="pt-4 max-w-xl mx-auto">
                         <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3 text-xs text-slate-400 flex flex-wrap items-center justify-center gap-3">
                             <span className="font-semibold text-slate-300">Seeded Accounts (Password: a):</span>
                             <span className="text-emerald-400 font-mono">admin@localhost</span>
@@ -120,14 +120,15 @@ export default function Welcome() {
                             <span>•</span>
                             <span className="text-cyan-400 font-mono">cashier2@localhost</span>
                         </div>
-                    </div>
+                    </div> */}
                 </div>
             </main>
 
             {/* FOOTER */}
             <footer className="border-t border-slate-800 bg-slate-950 py-6 text-center text-xs text-slate-500">
                 <p className="m-0">
-                    SAM PHARMA POS & Inventory System • Republic of the Philippines Generics Act (RA 6675) & Senior Citizen Law (RA 9994)
+                    SamPOS & Inventory System
+                     {/* Republic of the Philippines Generics Act (RA 6675) & Senior Citizen Law (RA 9994) */}
                 </p>
             </footer>
         </div>

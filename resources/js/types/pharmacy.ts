@@ -11,6 +11,20 @@ export type UnitOfMeasure = {
 
 export type ProductType = 'medicine' | 'grocery' | 'medical_supply';
 
+export type Category = {
+    id: number;
+    name: string;
+    slug: string;
+    department: ProductType;
+    color: string;
+    description?: string | null;
+    sort_order: number;
+    is_active: boolean;
+    products_count?: number;
+    created_at?: string;
+    updated_at?: string;
+};
+
 export type DrugClassification = 'otc' | 'prescription' | 'dangerous_drug' | 'general';
 
 export type ProductUnit = {
@@ -33,6 +47,8 @@ export type Product = {
     dosage_strength?: string | null; // 500mg for meds or 500ml/135g for groceries
     dosage_form?: string | null; // Tablet/Capsule for meds; Bar/Bottle/Pack for groceries
     category?: string | null;
+    category_id?: number | null;
+    product_category?: Category | null;
     sku: string;
     barcode?: string | null;
     classification: DrugClassification;

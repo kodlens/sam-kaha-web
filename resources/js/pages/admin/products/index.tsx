@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AdminLayout from '@/layouts/admin-layout';
 import {
     Table,
@@ -34,11 +34,12 @@ import {
     IdcardOutlined,
     InboxOutlined,
 } from '@ant-design/icons';
-import type { Product, ProductType, UnitOfMeasure } from '@/types/pharmacy';
+import type { Category, Product, ProductType, UnitOfMeasure } from '@/types/pharmacy';
 
 interface ProductsPageProps {
     products: Product[];
     categories: string[];
+    managedCategories?: Category[];
     unitsOfMeasure: UnitOfMeasure[];
     filters: {
         search: string;
@@ -53,6 +54,7 @@ interface ProductsPageProps {
 export default function ProductsIndex({
     products,
     categories,
+    managedCategories = [],
     unitsOfMeasure,
     filters,
 }: ProductsPageProps) {
@@ -106,6 +108,7 @@ export default function ProductsIndex({
         generic_name: string;
         dosage_strength: string;
         dosage_form: string;
+        category_id: number | null;
         category: string;
         sku: string;
         barcode: string;
@@ -130,7 +133,8 @@ export default function ProductsIndex({
         generic_name: '',
         dosage_strength: '500mg',
         dosage_form: 'Tablet',
-        category: 'Analgesic',
+        category_id: null,
+        category: '',
         sku: '',
         barcode: '',
         classification: 'otc',
@@ -192,6 +196,9 @@ export default function ProductsIndex({
         const initialUomId = defaultBaseUom ? defaultBaseUom.id : unitsOfMeasure[0]?.id || 1;
         const isMed = presetType === 'medicine';
         const isGrocery = presetType === 'grocery';
+        const defaultDeptCategory = managedCategories.find(
+            (c) => c.is_active && c.department === presetType
+        );
 
         setData({
             product_type: presetType,
@@ -199,7 +206,8 @@ export default function ProductsIndex({
             generic_name: isMed ? '' : '',
             dosage_strength: isMed ? '500mg' : isGrocery ? '500ml' : '',
             dosage_form: isMed ? 'Tablet' : isGrocery ? 'Bottle' : 'Pack',
-            category: isMed ? 'Analgesic' : isGrocery ? 'Toiletries' : 'Medical Supplies',
+            category_id: defaultDeptCategory ? defaultDeptCategory.id : null,
+            category: defaultDeptCategory ? defaultDeptCategory.name : '',
             sku: (isMed ? 'MED-' : isGrocery ? 'GRO-' : 'SUP-') + Math.floor(1000 + Math.random() * 9000),
             barcode: '',
             classification: isMed ? 'otc' : 'general',
@@ -245,13 +253,18 @@ export default function ProductsIndex({
                   },
               ];
 
+        const matchedCat =
+            managedCategories.find((c) => c.id === product.category_id) ||
+            managedCategories.find((c) => c.name === product.category);
+
         setData({
             product_type: product.product_type,
             brand_name: product.brand_name,
             generic_name: product.generic_name || '',
             dosage_strength: product.dosage_strength || '',
             dosage_form: product.dosage_form || '',
-            category: product.category || '',
+            category_id: matchedCat ? matchedCat.id : (product.category_id ?? null),
+            category: matchedCat ? matchedCat.name : (product.category || ''),
             sku: product.sku,
             barcode: product.barcode || '',
             classification: product.classification,
@@ -407,10 +420,15 @@ export default function ProductsIndex({
                             {isMed && record.generic_name ? (
                                 <div className="text-xs text-slate-500 font-medium italic mt-0.5">
                                     {record.generic_name} {record.dosage_form ? `• ${record.dosage_form}` : ''}
+                                    {(record.product_category?.name || record.category) && (
+                                        <span className="not-italic text-slate-400">
+                                            {' '}• {record.product_category?.name || record.category}
+                                        </span>
+                                    )}
                                 </div>
                             ) : (
                                 <div className="text-xs text-slate-500 font-medium mt-0.5">
-                                    {record.category || 'Grocery Item'} {record.dosage_form ? `• ${record.dosage_form}` : ''}
+                                    {record.product_category?.name || record.category || 'Uncategorized'} {record.dosage_form ? `• ${record.dosage_form}` : ''}
                                 </div>
                             )}
 
@@ -777,9 +795,14 @@ export default function ProductsIndex({
                             value={data.product_type}
                             onChange={(e) => {
                                 const newType = e.target.value as ProductType;
+                                const nextDefaultCat = managedCategories.find(
+                                    (c) => c.is_active && c.department === newType
+                                );
                                 setData((prev) => ({
                                     ...prev,
                                     product_type: newType,
+                                    category_id: nextDefaultCat ? nextDefaultCat.id : null,
+                                    category: nextDefaultCat ? nextDefaultCat.name : '',
                                     sc_pwd_discountable: newType === 'medicine' || newType === 'medical_supply',
                                     classification: newType === 'medicine' ? 'otc' : 'general',
                                     requires_prescription: false,
@@ -799,7 +822,7 @@ export default function ProductsIndex({
                         </span>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
+                            <div className={data.product_type === 'medicine' ? '' : 'sm:col-span-2'}>
                                 <label className="text-xs font-bold text-slate-700 block mb-1">
                                     {data.product_type === 'medicine' ? 'Brand Name *' : 'Item / Brand Name *'}
                                 </label>
@@ -820,7 +843,7 @@ export default function ProductsIndex({
                                 )}
                             </div>
 
-                            {data.product_type === 'medicine' ? (
+                            {data.product_type === 'medicine' && (
                                 <div>
                                     <label className="text-xs font-bold text-slate-700 block mb-1">
                                         Generic Name * (Active Molecule, RA 6675)
@@ -836,18 +859,6 @@ export default function ProductsIndex({
                                     {errors.generic_name && (
                                         <span className="text-xs text-red-600 mt-1 block">{errors.generic_name}</span>
                                     )}
-                                </div>
-                            ) : (
-                                <div>
-                                    <label className="text-xs font-bold text-slate-700 block mb-1">
-                                        Category (e.g. Toiletries, Beverages, Baby Care)
-                                    </label>
-                                    <Input
-                                        placeholder="e.g. Toiletries & Hygiene"
-                                        value={data.category}
-                                        onChange={(e) => setData('category', e.target.value)}
-                                        className="rounded-xl"
-                                    />
                                 </div>
                             )}
                         </div>
@@ -898,14 +909,40 @@ export default function ProductsIndex({
                             </div>
 
                             <div>
-                                <label className="text-xs font-bold text-slate-700 block mb-1">
-                                    {data.product_type === 'medicine' ? 'Therapeutic Class' : 'Brand Line / Variant'}
-                                </label>
-                                <Input
-                                    placeholder={data.product_type === 'medicine' ? 'e.g. Antibiotic' : 'e.g. Pure White / Mint'}
-                                    value={data.category}
-                                    onChange={(e) => setData('category', e.target.value)}
-                                    className="rounded-xl"
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="text-xs font-bold text-slate-700">
+                                        Product Category
+                                    </label>
+                                    <Link
+                                        href="/admin/categories"
+                                        className="text-[11px] font-bold text-emerald-600 hover:text-emerald-700"
+                                    >
+                                        Manage →
+                                    </Link>
+                                </div>
+                                <Select
+                                    showSearch
+                                    allowClear
+                                    placeholder="Select category..."
+                                    optionFilterProp="label"
+                                    value={data.category_id ?? undefined}
+                                    onChange={(val) => {
+                                        const selected = managedCategories.find((c) => c.id === val);
+                                        setData((prev) => ({
+                                            ...prev,
+                                            category_id: val ?? null,
+                                            category: selected ? selected.name : '',
+                                        }));
+                                    }}
+                                    className="w-full"
+                                    options={[
+                                        ...managedCategories
+                                            .filter((c) => (c.is_active || c.id === data.category_id) && c.department === data.product_type)
+                                            .map((c) => ({ label: c.name, value: c.id })),
+                                        ...managedCategories
+                                            .filter((c) => (c.is_active || c.id === data.category_id) && c.department !== data.product_type)
+                                            .map((c) => ({ label: `${c.name} (${c.department.replace('_', ' ')})`, value: c.id })),
+                                    ]}
                                 />
                             </div>
                         </div>

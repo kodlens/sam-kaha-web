@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductUnit;
@@ -29,7 +30,7 @@ class ProductController extends Controller
         $vatStatus = $request->input('vat_status');
         $status = $request->input('status');
 
-        $query = Product::with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure'])
+        $query = Product::with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure', 'productCategory'])
             ->withSum('batches as total_stock', 'quantity_remaining');
 
         if ($search) {
@@ -51,7 +52,10 @@ class ProductController extends Controller
         }
 
         if ($category) {
-            $query->where('category', $category);
+            $query->where(function ($q) use ($category) {
+                $q->where('category', $category)
+                    ->orWhereHas('productCategory', fn ($cq) => $cq->where('name', $category));
+            });
         }
 
         if ($vatStatus !== null && $vatStatus !== '') {
@@ -64,16 +68,27 @@ class ProductController extends Controller
 
         $products = $query->orderBy('brand_name', 'asc')->get();
 
-        $categories = Product::select('category')
-            ->whereNotNull('category')
-            ->distinct()
-            ->pluck('category');
+        $managedCategories = Category::orderBy('sort_order', 'asc')
+            ->orderBy('name', 'asc')
+            ->get();
+
+        $categories = $managedCategories->pluck('name')
+            ->merge(
+                Product::select('category')
+                    ->whereNotNull('category')
+                    ->where('category', '!=', '')
+                    ->distinct()
+                    ->pluck('category')
+            )
+            ->unique()
+            ->values();
 
         $unitsOfMeasure = UnitOfMeasure::active()->orderBy('name', 'asc')->get();
 
         return Inertia::render('admin/products/index', [
             'products' => $products,
             'categories' => $categories,
+            'managedCategories' => $managedCategories,
             'unitsOfMeasure' => $unitsOfMeasure,
             'filters' => [
                 'search' => $search ?? '',
@@ -104,6 +119,7 @@ class ProductController extends Controller
             ],
             'dosage_strength' => ['nullable', 'string', 'max:100'],
             'dosage_form' => ['nullable', 'string', 'max:100'],
+            'category_id' => ['nullable', 'exists:categories,id'],
             'category' => ['nullable', 'string', 'max:100'],
             'sku' => ['required', 'string', 'max:50', 'unique:products,sku'],
             'barcode' => ['nullable', 'string', 'max:50'],
@@ -132,13 +148,19 @@ class ProductController extends Controller
                 ? $request->boolean('sc_pwd_discountable', true)
                 : $request->boolean('sc_pwd_discountable', false);
 
+            [$resolvedCategoryId, $resolvedCategoryName] = $this->resolveCategory(
+                $validated['category_id'] ?? null,
+                $validated['category'] ?? null
+            );
+
             $product = Product::create([
                 'product_type' => $validated['product_type'],
                 'brand_name' => $validated['brand_name'],
                 'generic_name' => $validated['generic_name'] ?? null,
                 'dosage_strength' => $validated['dosage_strength'] ?? null,
                 'dosage_form' => $validated['dosage_form'] ?? null,
-                'category' => $validated['category'] ?? null,
+                'category_id' => $resolvedCategoryId,
+                'category' => $resolvedCategoryName,
                 'sku' => strtoupper($validated['sku']),
                 'barcode' => $validated['barcode'] ?? null,
                 'classification' => $validated['classification'],
@@ -186,6 +208,7 @@ class ProductController extends Controller
             ],
             'dosage_strength' => ['nullable', 'string', 'max:100'],
             'dosage_form' => ['nullable', 'string', 'max:100'],
+            'category_id' => ['nullable', 'exists:categories,id'],
             'category' => ['nullable', 'string', 'max:100'],
             'sku' => ['required', 'string', 'max:50', Rule::unique('products', 'sku')->ignore($product->id)],
             'barcode' => ['nullable', 'string', 'max:50'],
@@ -213,13 +236,19 @@ class ProductController extends Controller
                 ? $request->boolean('sc_pwd_discountable', true)
                 : $request->boolean('sc_pwd_discountable', false);
 
+            [$resolvedCategoryId, $resolvedCategoryName] = $this->resolveCategory(
+                $validated['category_id'] ?? null,
+                $validated['category'] ?? null
+            );
+
             $product->update([
                 'product_type' => $validated['product_type'],
                 'brand_name' => $validated['brand_name'],
                 'generic_name' => $validated['generic_name'] ?? null,
                 'dosage_strength' => $validated['dosage_strength'] ?? null,
                 'dosage_form' => $validated['dosage_form'] ?? null,
-                'category' => $validated['category'] ?? null,
+                'category_id' => $resolvedCategoryId,
+                'category' => $resolvedCategoryName,
                 'sku' => strtoupper($validated['sku']),
                 'barcode' => $validated['barcode'] ?? null,
                 'classification' => $validated['classification'],
@@ -369,5 +398,32 @@ class ProductController extends Controller
         });
 
         return redirect()->back()->with('success', "Stock for '{$product->brand_name}' updated to {$newStock} units.");
+    }
+
+    /**
+     * Resolve category_id and category name so both stay synchronized.
+     *
+     * @return array{0: int|null, 1: string|null}
+     */
+    private function resolveCategory(?int $categoryId, ?string $categoryName): array
+    {
+        if ($categoryId) {
+            $found = Category::find($categoryId);
+            if ($found) {
+                return [$found->id, $found->name];
+            }
+        }
+
+        if ($categoryName !== null && trim($categoryName) !== '') {
+            $trimmed = trim($categoryName);
+            $found = Category::where('name', $trimmed)->first();
+            if ($found) {
+                return [$found->id, $found->name];
+            }
+
+            return [null, $trimmed];
+        }
+
+        return [null, null];
     }
 }

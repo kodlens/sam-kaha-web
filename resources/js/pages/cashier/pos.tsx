@@ -42,6 +42,7 @@ import {
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import type {
     CashierShift,
+    Category,
     Product,
     ProductUnit,
     DiscountType,
@@ -61,6 +62,7 @@ interface PosProps {
     };
     shift: CashierShift | null;
     products: Product[];
+    categories?: Category[];
     discountTypes: DiscountType[];
     heldCarts: HeldCart[];
 }
@@ -69,11 +71,13 @@ export default function PosTerminal({
     cashier,
     shift,
     products = [],
+    categories = [],
     discountTypes = [],
     heldCarts = [],
 }: PosProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<'all' | 'medicine' | 'grocery' | 'medical_supply'>('all');
+    const [selectedSubCategory, setSelectedSubCategory] = useState<string>('all');
     const searchInputRef = useRef<any>(null);
 
     // Active Cart
@@ -106,28 +110,70 @@ export default function PosTerminal({
     const [completedTransaction, setCompletedTransaction] = useState<Transaction | null>(null);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
 
+    // Category pills narrowed by active department tab
+    const visibleCategoryPills = useMemo(() => {
+        const deptProducts = products.filter(
+            (p) => selectedCategory === 'all' || p.product_type === selectedCategory
+        );
+
+        const countByName = new Map<string, number>();
+        for (const p of deptProducts) {
+            const catName = p.product_category?.name || p.category;
+            if (catName) {
+                countByName.set(catName, (countByName.get(catName) || 0) + 1);
+            }
+        }
+
+        const managed = categories
+            .filter((c) => c.is_active && (selectedCategory === 'all' || c.department === selectedCategory))
+            .map((c) => ({
+                key: c.name,
+                label: c.name,
+                count: countByName.get(c.name) || 0,
+            }));
+
+        const managedNames = new Set(managed.map((m) => m.key));
+        const extraFromProducts: { key: string; label: string; count: number }[] = [];
+        countByName.forEach((count, name) => {
+            if (!managedNames.has(name)) {
+                extraFromProducts.push({ key: name, label: name, count });
+            }
+        });
+
+        return [...managed, ...extraFromProducts];
+    }, [categories, products, selectedCategory]);
+
     // Filter products
     const filteredProducts = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
 
         return products.filter((p) => {
-            // Category filter
+            // Department filter
             if (selectedCategory !== 'all' && p.product_type !== selectedCategory) {
                 return false;
             }
 
+            // Product Category pill filter
+            if (selectedSubCategory !== 'all') {
+                const catName = p.product_category?.name || p.category || '';
+                if (catName !== selectedSubCategory) {
+                    return false;
+                }
+            }
+
             if (!query) return true;
 
-            // Search matches barcode (product or units), brand, generic, sku
+            // Search matches barcode (product or units), brand, generic, category, sku
             const matchBrand = p.brand_name.toLowerCase().includes(query);
             const matchGeneric = p.generic_name?.toLowerCase().includes(query) ?? false;
             const matchSku = p.sku.toLowerCase().includes(query);
+            const matchCat = (p.product_category?.name || p.category || '').toLowerCase().includes(query);
             const matchProductBarcode = p.barcode?.toLowerCase().includes(query) ?? false;
             const matchUnitBarcode = p.units?.some((u) => u.barcode?.toLowerCase().includes(query)) ?? false;
 
-            return matchBrand || matchGeneric || matchSku || matchProductBarcode || matchUnitBarcode;
+            return matchBrand || matchGeneric || matchSku || matchCat || matchProductBarcode || matchUnitBarcode;
         });
-    }, [products, searchQuery, selectedCategory]);
+    }, [products, searchQuery, selectedCategory, selectedSubCategory]);
 
     // Check if barcode scanner triggered an exact barcode match
     const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -538,7 +584,7 @@ export default function PosTerminal({
                             />
                         </div>
 
-                        {/* CATEGORY FILTER TABS */}
+                        {/* DEPARTMENT FILTER TABS */}
                         <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
                             {[
                                 { key: 'all', label: 'All Items' },
@@ -549,8 +595,11 @@ export default function PosTerminal({
                                 <button
                                     key={tab.key}
                                     type="button"
-                                    onClick={() => setSelectedCategory(tab.key as any)}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                                    onClick={() => {
+                                        setSelectedCategory(tab.key as any);
+                                        setSelectedSubCategory('all');
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                                         selectedCategory === tab.key
                                             ? 'bg-emerald-600 text-white shadow-sm'
                                             : 'bg-slate-800 text-slate-400 hover:text-white'
@@ -561,6 +610,48 @@ export default function PosTerminal({
                             ))}
                         </div>
                     </div>
+
+                    {/* PRODUCT CATEGORY PILLS BAR */}
+                    {visibleCategoryPills.length > 0 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 px-0.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setSelectedSubCategory('all')}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all whitespace-nowrap border cursor-pointer ${
+                                    selectedSubCategory === 'all'
+                                        ? 'bg-teal-500/20 border-teal-500 text-teal-300'
+                                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                                }`}
+                            >
+                                All Categories
+                            </button>
+                            {visibleCategoryPills.map((cat) => (
+                                <button
+                                    key={cat.key}
+                                    type="button"
+                                    onClick={() =>
+                                        setSelectedSubCategory((prev) => (prev === cat.key ? 'all' : cat.key))
+                                    }
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all whitespace-nowrap border flex items-center gap-1.5 cursor-pointer ${
+                                        selectedSubCategory === cat.key
+                                            ? 'bg-teal-500/20 border-teal-500 text-teal-300 font-bold'
+                                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                                    }`}
+                                >
+                                    <span>{cat.label}</span>
+                                    <span
+                                        className={`font-mono text-[10px] px-1 rounded-full ${
+                                            selectedSubCategory === cat.key
+                                                ? 'bg-teal-500/30 text-teal-200'
+                                                : 'bg-slate-800 text-slate-500'
+                                        }`}
+                                    >
+                                        {cat.count}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
 
                     {/* PRODUCTS GRID / LIST */}
                     <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">

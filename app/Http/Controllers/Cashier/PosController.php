@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Cashier;
 
 use App\Http\Controllers\Controller;
 use App\Models\CashierShift;
+use App\Models\Category;
 use App\Models\DiscountType;
 use App\Models\HeldCart;
 use App\Models\Prescription;
 use App\Models\Product;
 use App\Models\ProductBatch;
+use App\Models\ProductUnit;
 use App\Models\StatutoryDiscountLog;
 use App\Models\Transaction;
 use App\Models\TransactionItem;
@@ -56,8 +58,8 @@ class PosController extends Controller
             $activeShift->load(['cashDrops']);
         }
 
-        // Fetch products with units and remaining batch inventory
-        $products = Product::with(['units.unitOfMeasure'])
+        // Fetch products with units, category, and remaining batch inventory
+        $products = Product::with(['units.unitOfMeasure', 'productCategory'])
             ->where('is_active', true)
             ->get()
             ->map(function ($product) {
@@ -71,6 +73,12 @@ class PosController extends Controller
                 $product->total_stock_base = (int) $availableStock;
                 return $product;
             });
+
+        // Active product categories for POS filtering
+        $categories = Category::active()
+            ->orderBy('sort_order', 'asc')
+            ->orderBy('name', 'asc')
+            ->get();
 
         // Discount options (SC, PWD, Solo Parent, etc.)
         $discountTypes = DiscountType::where('is_active', true)->get();
@@ -89,6 +97,7 @@ class PosController extends Controller
             ],
             'shift' => $activeShift,
             'products' => $products,
+            'categories' => $categories,
             'discountTypes' => $discountTypes,
             'heldCarts' => $heldCarts,
         ]);
@@ -128,9 +137,11 @@ class PosController extends Controller
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'exists:products,id'],
             'items.*.unit_of_measure_id' => ['required', 'exists:units_of_measure,id'],
-            'items.*.conversion_factor' => ['required', 'integer', 'min:1'],
+            // conversion_factor & unit_price are accepted for backward compatibility but ignored;
+            // the server always uses the values stored in product_units.
+            'items.*.conversion_factor' => ['nullable', 'integer', 'min:1'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
-            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
             'discount_type_id' => ['nullable', 'exists:discount_types,id'],
             'customer_name' => ['nullable', 'string', 'max:150'],
             'customer_id_number' => ['nullable', 'string', 'max:100'],
@@ -172,36 +183,69 @@ class PosController extends Controller
 
             $requiresPrescription = false;
 
-            // Prepare items data for Philippine statutory calculation & validate inventory
+            // Resolve every line against the database. Price and conversion factor are
+            // NEVER taken from the client payload — only product, packaging unit and qty.
             $calculationItems = [];
+            $resolvedItems = [];
+            $neededBaseUnitsPerProduct = [];
+
             foreach ($validated['items'] as $itemData) {
                 $product = Product::findOrFail($itemData['product_id']);
+
+                if (! $product->is_active) {
+                    throw new Exception("'{$product->brand_name}' is inactive and cannot be sold.");
+                }
+
+                $productUnit = ProductUnit::with('unitOfMeasure')
+                    ->where('product_id', $product->id)
+                    ->where('unit_of_measure_id', $itemData['unit_of_measure_id'])
+                    ->first();
+
+                if (! $productUnit) {
+                    throw new Exception("'{$product->brand_name}' is not sold in the selected packaging unit.");
+                }
+
                 if ($product->requires_prescription) {
                     $requiresPrescription = true;
                 }
 
-                $conversionFactor = (int) $itemData['conversion_factor'];
                 $qty = (int) $itemData['quantity'];
-                $neededBaseUnits = $qty * $conversionFactor;
+                $conversionFactor = max(1, (int) $productUnit->conversion_factor);
+                $unitPrice = (float) $productUnit->price;
 
-                // Validate that active non-expired stock covers requested quantity
-                $availableStock = (int) ProductBatch::where('product_id', $product->id)
+                $neededBaseUnitsPerProduct[$product->id] = ($neededBaseUnitsPerProduct[$product->id] ?? 0)
+                    + ($qty * $conversionFactor);
+
+                $resolvedItems[] = [
+                    'product' => $product,
+                    'uom' => $productUnit->unitOfMeasure,
+                    'quantity' => $qty,
+                    'conversion_factor' => $conversionFactor,
+                    'unit_price' => $unitPrice,
+                ];
+
+                $calculationItems[] = [
+                    'product_id' => $product->id,
+                    'price' => $unitPrice,
+                    'quantity' => $qty,
+                    'is_vatable' => (bool) $product->is_vatable,
+                    'sc_pwd_discountable' => (bool) $product->sc_pwd_discountable,
+                ];
+            }
+
+            // Validate stock per product (sums all packaging lines of the same product,
+            // e.g. 1 Box + 3 Pieces of the same medicine).
+            foreach ($neededBaseUnitsPerProduct as $productId => $neededBaseUnits) {
+                $availableStock = (int) ProductBatch::where('product_id', $productId)
                     ->whereIn('status', ['active', 'near_expiry'])
                     ->where('quantity_remaining', '>', 0)
                     ->where('expiry_date', '>', now()->toDateString())
                     ->sum('quantity_remaining');
 
                 if ($neededBaseUnits > $availableStock) {
-                    throw new Exception("Cannot dispense '{$product->brand_name}': Insufficient stock. Requested {$neededBaseUnits} base units, but only {$availableStock} are available.");
+                    $name = collect($resolvedItems)->firstWhere('product.id', $productId)['product']->brand_name;
+                    throw new Exception("Cannot dispense '{$name}': Insufficient stock. Requested {$neededBaseUnits} base units, but only {$availableStock} are available.");
                 }
-
-                $calculationItems[] = [
-                    'product_id' => $product->id,
-                    'price' => (float) $itemData['unit_price'],
-                    'quantity' => (int) $itemData['quantity'],
-                    'is_vatable' => (bool) $product->is_vatable,
-                    'sc_pwd_discountable' => (bool) $product->sc_pwd_discountable,
-                ];
             }
 
             // Run Philippine BIR Tax & Discount Formula
@@ -243,15 +287,15 @@ class PosController extends Controller
             ]);
 
             // Save items & execute FEFO inventory deduction
-            foreach ($validated['items'] as $index => $itemData) {
-                $product = Product::findOrFail($itemData['product_id']);
-                $uom = UnitOfMeasure::findOrFail($itemData['unit_of_measure_id']);
+            foreach ($resolvedItems as $line) {
+                $product = $line['product'];
+                $uom = $line['uom'];
 
-                $conversionFactor = (int) $itemData['conversion_factor'];
-                $qty = (int) $itemData['quantity'];
+                $conversionFactor = $line['conversion_factor'];
+                $qty = $line['quantity'];
                 $qtyInBaseUnits = $qty * $conversionFactor;
-                $unitPrice = (float) $itemData['unit_price'];
-                $itemSubtotal = $unitPrice * $qty;
+                $unitPrice = $line['unit_price'];
+                $itemSubtotal = round($unitPrice * $qty, 2);
 
                 // Execute FEFO stock deduction
                 $allocations = $this->fefoService->deductFefo(

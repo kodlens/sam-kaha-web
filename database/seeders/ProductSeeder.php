@@ -2,10 +2,12 @@
 
 namespace Database\Seeders;
 
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductUnit;
 use App\Models\UnitOfMeasure;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
 
 class ProductSeeder extends Seeder
 {
@@ -352,6 +354,19 @@ class ProductSeeder extends Seeder
         foreach ($products as $prodData) {
             $units = $prodData['units'];
             unset($prodData['units']);
+
+            if (! empty($prodData['category'])) {
+                $cat = Category::firstOrCreate(
+                    ['name' => $prodData['category']],
+                    [
+                        'slug' => Str::slug($prodData['category']),
+                        'department' => $prodData['product_type'] ?? 'medicine',
+                        'color' => ($prodData['product_type'] ?? 'medicine') === 'medicine' ? 'emerald' : (($prodData['product_type'] ?? '') === 'grocery' ? 'blue' : 'purple'),
+                        'is_active' => true,
+                    ]
+                );
+                $prodData['category_id'] = $cat->id;
+            }
 
             $product = Product::updateOrCreate(
                 ['sku' => $prodData['sku']],
