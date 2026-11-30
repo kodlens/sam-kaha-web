@@ -653,7 +653,7 @@ export default function ProductsIndex({
                 },
             ]}
         >
-            <Head title="Product Masterlist - SAM PHARMA" />
+            <Head title="Product Masterlist" />
 
             <div className="space-y-5">
                 {/* PAGE HEADER */}
@@ -1150,7 +1150,7 @@ export default function ProductsIndex({
                                         />
                                     </div>
 
-                                    <div className="flex-1 min-w-[100px]">
+                                    <div className="flex-1 min-w-25">
                                         <label className="text-[10px] font-bold text-slate-500 block">
                                             Selling Price (₱) *
                                         </label>

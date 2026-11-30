@@ -314,7 +314,7 @@ export default function ShiftAuditIndex({
                 { title: 'Cashier Shifts & Cash Drawer Audit', href: '/admin/shifts' },
             ]}
         >
-            <Head title="Cashier Shifts & Cash Drawer Audit - SAM PHARMA" />
+            <Head title="Cashier Shifts (X/Z)" />
 
             <div className="space-y-6">
                 {/* PAGE HEADER */}

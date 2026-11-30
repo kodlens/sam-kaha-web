@@ -665,7 +665,7 @@ export default function PosTerminal({
 
     return (
         <CashierLayout title="Pharma Express Terminal" shiftInfo={shift}>
-            <Head title="Cashier POS Terminal - SAM PHARMA" />
+            <Head title="Cashier POS Terminal" />
 
             <div className="flex-1 min-h-0 h-full grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
                 {/* ========================================================================= */}

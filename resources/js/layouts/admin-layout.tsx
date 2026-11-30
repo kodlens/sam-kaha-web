@@ -145,6 +145,18 @@ function areBreadcrumbsEqual(a: BreadcrumbItem[], b: BreadcrumbItem[]): boolean 
     return true;
 }
 
+function normalizePath(rawUrl: string): string {
+    if (!rawUrl) return '/';
+    try {
+        const clean = rawUrl.startsWith('http')
+            ? new URL(rawUrl).pathname
+            : rawUrl.split('?')[0].split('#')[0];
+        return clean.replace(/\/+$/, '') || '/';
+    } catch {
+        return rawUrl.split('?')[0].split('#')[0] || '/';
+    }
+}
+
 export function AdminShell({
     children,
     initialBreadcrumbs = [],
@@ -159,11 +171,15 @@ export function AdminShell({
     const [mobileOpen, setMobileOpen] = useState<boolean>(false);
     const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
     const [breadcrumbs, setBreadcrumbsState] = useState<BreadcrumbItem[]>(initialBreadcrumbs);
+    const [pendingPath, setPendingPath] = useState<string | null>(null);
     const userMenuRef = useRef<HTMLDivElement>(null);
 
     const page = usePage<{ auth?: { user?: User } }>();
     const user = page.props.auth?.user;
-    const activePath = page.url.split('?')[0];
+    const currentUrlPath = normalizePath(
+        page.url || (typeof window !== 'undefined' ? window.location.pathname : '/')
+    );
+    const activePath = pendingPath ?? currentUrlPath;
 
     const setBreadcrumbs = React.useCallback((next: BreadcrumbItem[]) => {
         setBreadcrumbsState((prev) => (areBreadcrumbsEqual(prev, next) ? prev : next));
@@ -179,11 +195,19 @@ export function AdminShell({
         });
     };
 
-    // Close mobile menu automatically on route navigation
+    // Clear optimistic pending path & close menus on route completion
     useEffect(() => {
+        setPendingPath(null);
         setMobileOpen(false);
         setUserMenuOpen(false);
-    }, [activePath]);
+    }, [currentUrlPath]);
+
+    useEffect(() => {
+        const removeFinish = router.on('finish', () => {
+            setPendingPath(null);
+        });
+        return () => removeFinish();
+    }, []);
 
     // Lightweight outside-click handler only while user dropdown is open
     useEffect(() => {
@@ -278,23 +302,36 @@ export function AdminShell({
                                             href={item.href}
                                             prefetch={item.href.startsWith('/admin/') ? 'hover' : false}
                                             title={isCompact ? item.label : undefined}
-                                            onClick={() => isMobileDrawer && setMobileOpen(false)}
-                                            className={`group flex items-center rounded-lg py-2 text-[13px] transition-colors ${
-                                                isCompact ? 'justify-center px-2' : 'gap-2.5 px-2.5'
+                                            aria-current={active ? 'page' : undefined}
+                                            onClick={() => {
+                                                setPendingPath(item.key);
+                                                if (isMobileDrawer) setMobileOpen(false);
+                                            }}
+                                            style={{
+                                                backgroundColor: active ? '#059669' : undefined,
+                                                color: active ? '#ffffff' : '#475569',
+                                            }}
+                                            className={`group relative flex items-center rounded-xl py-2.5 text-[13px] no-underline transition-all duration-150 ${
+                                                isCompact ? 'justify-center px-2' : 'gap-2.5 px-3'
                                             } ${
                                                 active
-                                                    ? 'bg-emerald-50 font-semibold text-emerald-700 ring-1 ring-emerald-500/15'
-                                                    : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                                    ? 'bg-emerald-600 font-semibold !text-white shadow-sm shadow-emerald-600/25'
+                                                    : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800'
                                             }`}
                                         >
                                             <Icon
                                                 className={`h-[17px] w-[17px] shrink-0 transition-colors ${
                                                     active
-                                                        ? 'text-emerald-600'
-                                                        : 'text-slate-400 group-hover:text-slate-600'
+                                                        ? 'text-white'
+                                                        : 'text-slate-400 group-hover:text-emerald-600'
                                                 }`}
                                             />
-                                            {!isCompact && <span className="truncate">{item.label}</span>}
+                                            {!isCompact && (
+                                                <span className="truncate flex-1">{item.label}</span>
+                                            )}
+                                            {!isCompact && active && (
+                                                <span className="h-1.5 w-1.5 rounded-full bg-white/90 shrink-0" />
+                                            )}
                                         </Link>
                                     </li>
                                 );
@@ -304,28 +341,40 @@ export function AdminShell({
                 ))}
             </nav>
 
-            {/* Bottom System Settings Link */}
+            {/* Bottom Business / Website Settings Link */}
             <div className="shrink-0 border-t border-slate-100 p-3">
                 <Link
-                    href="/settings/profile"
-                    title={isCompact ? 'System Settings' : undefined}
-                    onClick={() => isMobileDrawer && setMobileOpen(false)}
-                    className={`group flex items-center rounded-lg py-2 text-[13px] transition-colors ${
-                        isCompact ? 'justify-center px-2' : 'gap-2.5 px-2.5'
+                    href="/admin/settings"
+                    prefetch="hover"
+                    title={isCompact ? 'Business Settings' : undefined}
+                    aria-current={isItemActive('/admin/settings') ? 'page' : undefined}
+                    onClick={() => {
+                        setPendingPath('/admin/settings');
+                        if (isMobileDrawer) setMobileOpen(false);
+                    }}
+                    style={{
+                        backgroundColor: isItemActive('/admin/settings') ? '#059669' : undefined,
+                        color: isItemActive('/admin/settings') ? '#ffffff' : '#475569',
+                    }}
+                    className={`group flex items-center rounded-xl py-2.5 text-[13px] no-underline transition-all duration-150 ${
+                        isCompact ? 'justify-center px-2' : 'gap-2.5 px-3'
                     } ${
-                        isItemActive('/settings')
-                            ? 'bg-emerald-50 font-semibold text-emerald-700 ring-1 ring-emerald-500/15'
-                            : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                        isItemActive('/admin/settings')
+                            ? 'bg-emerald-600 font-semibold !text-white shadow-sm shadow-emerald-600/25'
+                            : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800'
                     }`}
                 >
                     <Settings
                         className={`h-[17px] w-[17px] shrink-0 ${
-                            isItemActive('/settings')
-                                ? 'text-emerald-600'
-                                : 'text-slate-400 group-hover:text-slate-600'
+                            isItemActive('/admin/settings')
+                                ? 'text-white'
+                                : 'text-slate-400 group-hover:text-emerald-600'
                         }`}
                     />
-                    {!isCompact && <span className="truncate">System Settings</span>}
+                    {!isCompact && <span className="truncate flex-1">Business Settings</span>}
+                    {!isCompact && isItemActive('/admin/settings') && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-white/90 shrink-0" />
+                    )}
                 </Link>
             </div>
         </div>
@@ -480,17 +529,25 @@ export function AdminShell({
 
                                         <div className="py-1">
                                             <Link
-                                                href="/settings/profile"
+                                                href="/admin/settings"
                                                 onClick={() => setUserMenuOpen(false)}
-                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 no-underline"
                                             >
                                                 <Settings className="h-3.5 w-3.5 text-slate-400" />
-                                                System Settings
+                                                Business Settings
+                                            </Link>
+                                            <Link
+                                                href="/settings/profile"
+                                                onClick={() => setUserMenuOpen(false)}
+                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 no-underline"
+                                            >
+                                                <Users className="h-3.5 w-3.5 text-slate-400" />
+                                                Account Profile
                                             </Link>
                                             <Link
                                                 href="/cashier/pos"
                                                 onClick={() => setUserMenuOpen(false)}
-                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 no-underline"
                                             >
                                                 <ShoppingCart className="h-3.5 w-3.5 text-slate-400" />
                                                 Launch POS Terminal

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Tag, Divider } from 'antd';
 import { PrinterOutlined, CheckCircleOutlined, WarningOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import { APPLICATION_FOOTER_NAME, useBusinessSettings } from '@/hooks/use-business-settings';
 import type { CashierShift } from '@/types/pharmacy';
 
 interface ShiftReadingSlipProps {
@@ -14,6 +15,8 @@ export default function ShiftReadingSlip({
     type = shift.status === 'open' ? 'X-Reading' : 'Z-Reading',
     onPrint,
 }: ShiftReadingSlipProps) {
+    const { businessName, businessTagline } = useBusinessSettings();
+
     const handlePrint = () => {
         if (onPrint) {
             onPrint();
@@ -60,8 +63,10 @@ export default function ShiftReadingSlip({
             >
                 {/* Header */}
                 <div className="text-center pb-3 border-b border-dashed border-slate-400">
-                    <p className="font-bold text-base tracking-wide m-0 uppercase">SAM PHARMA POS</p>
-                    <p className="text-[11px] text-slate-600 m-0">Community Pharmacy & Groceries</p>
+                    <p className="font-bold text-base tracking-wide m-0 uppercase">{businessName}</p>
+                    {businessTagline && (
+                        <p className="text-[11px] text-slate-600 m-0">{businessTagline}</p>
+                    )}
                     <p className="text-[10px] text-slate-500 m-0">TIN: 000-123-456-00000 VAT</p>
                     <p className="text-[10px] text-slate-500 m-0">Metro Manila, Philippines</p>
                     <div className="my-2 py-0.5 px-2 bg-slate-900 text-white font-bold text-xs inline-block rounded">
@@ -233,7 +238,7 @@ export default function ShiftReadingSlip({
 
                 {/* Footer Notice */}
                 <div className="text-center pt-3 text-[9px] text-slate-400 border-t border-dashed border-slate-300">
-                    <p className="m-0">System Generated Report • SAM PHARMA POS</p>
+                    <p className="m-0">System Generated Report • {APPLICATION_FOOTER_NAME}</p>
                     <p className="m-0">Retain this slip for BIR audit reconciliation.</p>
                 </div>
             </div>

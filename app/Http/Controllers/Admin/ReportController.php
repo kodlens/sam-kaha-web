@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\BusinessSetting;
 use App\Models\ProductUnit;
 use App\Models\Transaction;
 use App\Models\User;
@@ -11,6 +12,7 @@ use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -49,8 +51,11 @@ class ReportController extends Controller
         $includeInvoices = $request->boolean('include_invoices', true);
         $isDownload = $request->boolean('download', false);
         $isSingleDay = $filters['date_from'] === $filters['date_to'];
+        $business = BusinessSetting::currentData();
+        $businessName = $business['business_name'];
 
         $html = view('reports.daily-sales-pdf', array_merge($reportData, [
+            'business' => $business,
             'isSingleDay' => $isSingleDay,
             'selectedCashierLabel' => $selectedCashierLabel,
             'selectedPaymentLabel' => $selectedPaymentLabel,
@@ -74,7 +79,7 @@ class ReportController extends Controller
         $canvas->page_text(
             28,
             815,
-            'SAM PHARMA & CONVENIENCE — Official Sales & BIR Tax Report',
+            "{$businessName} — Official Sales Report • Powered by SamPOS",
             $font,
             7.5,
             [0.39, 0.45, 0.55]
@@ -88,9 +93,10 @@ class ReportController extends Controller
             [0.39, 0.45, 0.55]
         );
 
+        $slug = Str::slug($businessName) ?: 'sampos';
         $filename = $isSingleDay
-            ? "sam-pharma-sales-report_{$filters['date_from']}.pdf"
-            : "sam-pharma-sales-report_{$filters['date_from']}_to_{$filters['date_to']}.pdf";
+            ? "{$slug}-sales-report_{$filters['date_from']}.pdf"
+            : "{$slug}-sales-report_{$filters['date_from']}_to_{$filters['date_to']}.pdf";
 
         $disposition = $isDownload ? 'attachment' : 'inline';
 

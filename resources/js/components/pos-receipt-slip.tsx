@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Tag, Divider } from 'antd';
 import { PrinterOutlined, CheckCircleFilled } from '@ant-design/icons';
+import { APPLICATION_FOOTER_NAME, useBusinessSettings } from '@/hooks/use-business-settings';
 import type { Transaction } from '@/types/pharmacy';
 
 interface PosReceiptSlipProps {
@@ -9,6 +10,8 @@ interface PosReceiptSlipProps {
 }
 
 export default function PosReceiptSlip({ transaction, onPrint }: PosReceiptSlipProps) {
+    const { businessName, businessTagline } = useBusinessSettings();
+
     const handlePrint = () => {
         if (onPrint) {
             onPrint();
@@ -48,8 +51,10 @@ export default function PosReceiptSlip({ transaction, onPrint }: PosReceiptSlipP
             >
                 {/* Pharmacy Header */}
                 <div className="text-center pb-2.5 border-b border-dashed border-slate-400">
-                    <p className="font-bold text-sm tracking-wide m-0 uppercase">SAM PHARMA & CONVENIENCE</p>
-                    <p className="text-[10px] text-slate-600 m-0">Licensed Community Pharmacy</p>
+                    <p className="font-bold text-sm tracking-wide m-0 uppercase">{businessName}</p>
+                    {businessTagline && (
+                        <p className="text-[10px] text-slate-600 m-0">{businessTagline}</p>
+                    )}
                     <p className="text-[10px] text-slate-500 m-0">FDA LTO No: CDRR-NCR-DS-987654</p>
                     <p className="text-[10px] text-slate-500 m-0">TIN: 000-123-456-00000 VAT Reg.</p>
                     <p className="text-[10px] text-slate-500 m-0">Metro Manila, Philippines</p>
@@ -220,7 +225,7 @@ export default function PosReceiptSlip({ transaction, onPrint }: PosReceiptSlipP
                     <p className="font-bold text-slate-600 m-0">THANK YOU FOR YOUR PATRONAGE!</p>
                     <p className="m-0">Generics Act of 1988 (RA 6675) Compliant</p>
                     <p className="m-0">This serves as your Official Sales Invoice.</p>
-                    <p className="text-[8px] m-0">POS Software: SAM PHARMA POS v2.0</p>
+                    <p className="text-[8px] m-0">POS Software: {APPLICATION_FOOTER_NAME}</p>
                 </div>
             </div>
         </div>

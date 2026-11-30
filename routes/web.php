@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\BatchController;
+use App\Http\Controllers\Admin\BusinessSettingController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\DiscountController;
@@ -78,6 +79,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Module 8: Printable BIR & Management Reports
         Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
         Route::get('/reports/sales/pdf', [ReportController::class, 'exportSalesPdf'])->name('reports.sales.pdf');
+
+        // Module 9: Business & Website Settings
+        Route::get('/settings', [BusinessSettingController::class, 'edit'])->name('settings.edit');
+        Route::put('/settings', [BusinessSettingController::class, 'update'])->name('settings.update');
     });
 
     // Cashier module routes

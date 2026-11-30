@@ -429,7 +429,7 @@ export default function DiscountsIndex({
                 },
             ]}
         >
-            <Head title="Discounts & Statutory Benefits (RA 9994) - SAM PHARMA" />
+            <Head title="Senior / PWD Discounts" />
 
             <div className="space-y-5">
                 {/* PAGE HEADER */}

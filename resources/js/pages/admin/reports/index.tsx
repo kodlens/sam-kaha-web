@@ -22,6 +22,7 @@ import {
     SearchOutlined,
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
+import { useBusinessSettings } from '@/hooks/use-business-settings';
 import type { Transaction } from '@/types/pharmacy';
 
 interface SalesSummary {
@@ -170,6 +171,7 @@ export default function AdminReportsIndex({
     const { auth } = usePage().props as unknown as {
         auth?: { user?: { name?: string; role?: string } };
     };
+    const { businessName, businessTagline } = useBusinessSettings();
 
     const [dateFrom, setDateFrom] = useState<string>(filters.date_from);
     const [dateTo, setDateTo] = useState<string>(filters.date_to);
@@ -325,7 +327,7 @@ export default function AdminReportsIndex({
         };
 
         const rows: unknown[][] = [
-            ['SAM PHARMA & CONVENIENCE - DAILY / PERIOD SALES & BIR TAX REPORT'],
+            [`${businessName.toUpperCase()} - DAILY / PERIOD SALES & BIR TAX REPORT`],
             ['Period From', filters.date_from, 'Period To', filters.date_to],
             ['Cashier Filter', selectedCashierLabel, 'Payment Filter', selectedPaymentLabel],
             ['Generated At', new Date(generatedAt).toLocaleString('en-PH')],
@@ -426,7 +428,12 @@ export default function AdminReportsIndex({
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `sam-pharma-sales-report_${filters.date_from}_to_${filters.date_to}.csv`;
+        const safeSlug =
+            businessName
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || 'sampos';
+        link.download = `${safeSlug}-sales-report_${filters.date_from}_to_${filters.date_to}.csv`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -443,7 +450,7 @@ export default function AdminReportsIndex({
                 { title: 'Daily / Period Sales', href: '/admin/reports' },
             ]}
         >
-            <Head title="Daily / Period Sales Report - SAM PHARMA POS" />
+            <Head title="Daily / Period Sales Report" />
 
             {/* Dedicated A4 Print Stylesheet */}
             <style>{`
@@ -670,11 +677,13 @@ export default function AdminReportsIndex({
                 <div className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
                     <div>
                         <h2 className="text-lg sm:text-xl font-extrabold tracking-wide uppercase text-slate-900 m-0">
-                            SAM PHARMA & CONVENIENCE
+                            {businessName}
                         </h2>
-                        <p className="text-xs text-slate-600 m-0 font-medium">
-                            Licensed Community Pharmacy & Convenience Retail
-                        </p>
+                        {businessTagline && (
+                            <p className="text-xs text-slate-600 m-0 font-medium">
+                                {businessTagline}
+                            </p>
+                        )}
                         <p className="text-[11px] text-slate-500 m-0">
                             TIN: 000-123-456-00000 VAT Reg. • FDA LTO No: CDRR-NCR-DS-987654
                         </p>

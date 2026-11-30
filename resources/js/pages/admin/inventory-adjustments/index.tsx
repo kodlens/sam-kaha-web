@@ -451,7 +451,7 @@ export default function InventoryAdjustmentsIndex({
                 },
             ]}
         >
-            <Head title="Stock In/Out & Inventory Ledger - SAM PHARMA" />
+            <Head title="Stock In/Out & Inventory Ledger" />
 
             <div className="space-y-5">
                 {/* PAGE HEADER */}

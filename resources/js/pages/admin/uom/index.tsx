@@ -276,7 +276,7 @@ export default function UomIndex({ uoms, categories, filters }: UomPageProps) {
                 },
             ]}
         >
-            <Head title="Unit of Measure (UOM) Management - SAM PHARMA" />
+            <Head title="Units of Measure (UOM)" />
 
             <div className="space-y-5">
                 {/* PAGE HEADER */}

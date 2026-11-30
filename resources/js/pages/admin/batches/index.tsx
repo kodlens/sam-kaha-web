@@ -408,7 +408,7 @@ export default function BatchesIndex({
                 },
             ]}
         >
-            <Head title="Batches & Expiry Management (FEFO) - SAM PHARMA" />
+            <Head title="Batches & Expiry (FEFO)" />
 
             <div className="space-y-5">
                 {/* PAGE HEADER */}
@@ -445,18 +445,20 @@ export default function BatchesIndex({
 
                 {/* CRITICAL EXPIRY ALERT BANNER */}
                 {(metrics.criticalExpiryCount > 0 || metrics.expiredCount > 0) && (
-                    <Alert
-                        type="error"
-                        showIcon
-                        icon={<WarningOutlined className="text-xl" />}
-                        message={
-                            <span className="font-bold text-sm text-red-950">
-                                Urgent Expiry Notification: {metrics.criticalExpiryCount} batch(es) expiring in $\le 30$ days and {metrics.expiredCount} expired batch(es) detected.
-                            </span>
-                        }
-                        description="Under Philippine FDA guidelines, expired medications must immediately be segregated into the Quarantine Bin and removed from active cashier dispensing."
-                        className="rounded-2xl border-red-300 bg-red-50/90 shadow-xs"
-                    />
+                    <div className=''>
+                        <Alert
+                            type="error"
+                            showIcon
+                            icon={<WarningOutlined className="text-xl" />}
+                            title={
+                                <span className="font-bold text-sm text-red-950">
+                                    Urgent Expiry Notification: {metrics.criticalExpiryCount} batch(es) expiring in {metrics.nearExpiryCount} days and {metrics.expiredCount} expired batch(es) detected.
+                                </span>
+                            }
+                            description="Under Philippine FDA guidelines, expired medications must immediately be segregated into the Quarantine Bin and removed from active cashier dispensing."
+                            className="rounded-2xl border-red-300 bg-red-50/90 shadow-xs"
+                        />
+                    </div>
                 )}
 
                 {/* SUMMARY METRIC KPI CARDS */}
@@ -468,7 +470,7 @@ export default function BatchesIndex({
                                 value={metrics.totalInventoryValue}
                                 precision={2}
                                 prefix={<span className="text-emerald-600 font-bold mr-1">₱</span>}
-                                valueStyle={{ fontWeight: 900, color: '#0f172a' }}
+                                style={{ fontWeight: 900, color: '#0f172a' }}
                             />
                             <div className="mt-2 text-xs text-slate-400">
                                 Across {metrics.totalUnitsInStock} total units on hand
@@ -482,7 +484,7 @@ export default function BatchesIndex({
                                 title={<span className="font-bold text-slate-500 text-xs uppercase">Critical Expiry (≤ 30 Days)</span>}
                                 value={metrics.criticalExpiryCount}
                                 prefix={<WarningOutlined className="text-red-500 mr-1" />}
-                                valueStyle={{ fontWeight: 900, color: metrics.criticalExpiryCount > 0 ? '#dc2626' : '#0f172a' }}
+                                style={{ fontWeight: 900, color: metrics.criticalExpiryCount > 0 ? '#dc2626' : '#0f172a' }}
                             />
                             <div className="mt-2 text-xs text-slate-400">
                                 Immediate priority dispensing
@@ -496,7 +498,7 @@ export default function BatchesIndex({
                                 title={<span className="font-bold text-slate-500 text-xs uppercase">Near Expiry (≤ 90 Days)</span>}
                                 value={metrics.nearExpiryCount}
                                 prefix={<HistoryOutlined className="text-amber-500 mr-1" />}
-                                valueStyle={{ fontWeight: 900, color: metrics.nearExpiryCount > 0 ? '#d97706' : '#0f172a' }}
+                                style={{ fontWeight: 900, color: metrics.nearExpiryCount > 0 ? '#d97706' : '#0f172a' }}
                             />
                             <div className="mt-2 text-xs text-slate-400">
                                 Monitor for supplier returns
@@ -510,7 +512,7 @@ export default function BatchesIndex({
                                 title={<span className="font-bold text-slate-500 text-xs uppercase">Expired / Quarantined</span>}
                                 value={metrics.expiredCount + metrics.quarantinedCount}
                                 prefix={<StopOutlined className="text-purple-600 mr-1" />}
-                                valueStyle={{
+                                style={{
                                     fontWeight: 900,
                                     color: (metrics.expiredCount + metrics.quarantinedCount) > 0 ? '#7e22ce' : '#0f172a',
                                 }}

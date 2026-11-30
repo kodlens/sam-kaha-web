@@ -376,7 +376,7 @@ export default function CategoriesIndex({ categories, counts, filters }: Categor
                 },
             ]}
         >
-            <Head title="Product Category Management - SAM PHARMA" />
+            <Head title="Product Categories" />
 
             <div className="space-y-5">
                 {/* PAGE HEADER */}

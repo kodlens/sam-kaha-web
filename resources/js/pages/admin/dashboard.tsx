@@ -90,7 +90,7 @@ export default function AdminDashboard({ metrics }: AdminDashboardProps) {
                 },
             ]}
         >
-            <Head title="Dashboard - SAM PHARMA POS" />
+            <Head title="Dashboard" />
 
             <div className="space-y-6">
                 {/* MINIMALIST FRESH MINT HERO CARD */}

@@ -322,8 +322,10 @@
     <table class="header-table">
         <tr>
             <td style="width: 56%;">
-                <div class="store-title">SAM PHARMA &amp; CONVENIENCE</div>
-                <div class="store-sub">Licensed Community Pharmacy &amp; Convenience Retail</div>
+                <div class="store-title">{{ strtoupper($business['business_name'] ?? 'SamPOS') }}</div>
+                @if(!empty($business['business_tagline']))
+                    <div class="store-sub">{{ $business['business_tagline'] }}</div>
+                @endif
                 <div class="store-meta">TIN: 000-123-456-00000 VAT Reg. &bull; FDA LTO No: CDRR-NCR-DS-987654</div>
                 <div class="store-meta">Metro Manila, Philippines</div>
             </td>

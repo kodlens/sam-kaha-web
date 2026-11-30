@@ -25,7 +25,7 @@ export default function VerifyEmail({ status }: VerifyEmailProps) {
 
     return (
         <div className="min-h-screen bg-white font-sans flex flex-col lg:flex-row">
-            <Head title="Verify Email - SAM PHARMA" />
+            <Head title="Verify Email" />
 
             {/* LEFT COLUMN: BRAND SHOWCASE */}
             <div className="lg:w-5/12 bg-gradient-to-br from-slate-950 via-emerald-950 to-slate-900 text-white p-8 sm:p-12 lg:p-16 flex flex-col justify-between relative overflow-hidden">
@@ -60,7 +60,7 @@ export default function VerifyEmail({ status }: VerifyEmailProps) {
                 </div>
 
                 <div className="relative z-10 pt-8 border-t border-slate-800 text-xs text-slate-400 flex items-center justify-between">
-                    <span>SAM PHARMA POS Engine</span>
+                    <span>SamPOS Engine</span>
                     <span className="font-semibold text-white">v1.0 (PH FDA Compliant)</span>
                 </div>
             </div>
