@@ -16,7 +16,7 @@ import {
     Percent,
     Pill,
     Settings,
-    ShoppingCart,
+    // ShoppingCart,
     Users,
     X,
 } from 'lucide-react';
@@ -52,12 +52,13 @@ const NAV_SECTIONS: NavSection[] = [
                 href: '/admin/dashboard',
                 icon: LayoutDashboard,
             },
-            {
-                key: '/cashier/pos',
-                label: 'POS Terminal',
-                href: '/cashier/pos',
-                icon: ShoppingCart,
-            },
+            // Commented out so Admin accounts do not launch POS / open shift drawers:
+            // {
+            //     key: '/cashier/pos',
+            //     label: 'POS Terminal',
+            //     href: '/cashier/pos',
+            //     icon: ShoppingCart,
+            // },
         ],
     },
     {
@@ -195,18 +196,19 @@ export function AdminShell({
         });
     };
 
-    // Clear optimistic pending path & close menus on route completion
+    // Clear optimistic pending path only once the new URL has actually committed in React
     useEffect(() => {
         setPendingPath(null);
         setMobileOpen(false);
         setUserMenuOpen(false);
     }, [currentUrlPath]);
 
+    // Only revert pending highlight if navigation errored out without completing
     useEffect(() => {
-        const removeFinish = router.on('finish', () => {
-            setPendingPath(null);
-        });
-        return () => removeFinish();
+        const removeError = router.on('error', () => setPendingPath(null));
+        return () => {
+            removeError();
+        };
     }, []);
 
     // Lightweight outside-click handler only while user dropdown is open
@@ -300,34 +302,40 @@ export function AdminShell({
                                     <li key={item.key}>
                                         <Link
                                             href={item.href}
-                                            prefetch={item.href.startsWith('/admin/') ? 'hover' : false}
                                             title={isCompact ? item.label : undefined}
                                             aria-current={active ? 'page' : undefined}
                                             onClick={() => {
                                                 setPendingPath(item.key);
                                                 if (isMobileDrawer) setMobileOpen(false);
                                             }}
-                                            style={{
-                                                backgroundColor: active ? '#059669' : undefined,
-                                                color: active ? '#ffffff' : '#475569',
-                                            }}
-                                            className={`group relative flex items-center rounded-xl py-2.5 text-[13px] no-underline transition-all duration-150 ${
+                                            style={
+                                                active
+                                                    ? { backgroundColor: '#059669', color: '#ffffff' }
+                                                    : { color: '#475569' }
+                                            }
+                                            className={`group relative flex items-center rounded-xl py-2.5 text-[13px] no-underline transition-colors duration-150 ${
                                                 isCompact ? 'justify-center px-2' : 'gap-2.5 px-3'
                                             } ${
                                                 active
-                                                    ? 'bg-emerald-600 font-semibold !text-white shadow-sm shadow-emerald-600/25'
-                                                    : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800'
+                                                    ? 'bg-emerald-600 font-semibold !text-white hover:!text-white focus:!text-white active:!text-white shadow-sm shadow-emerald-600/25'
+                                                    : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800 active:!text-emerald-900'
                                             }`}
                                         >
                                             <Icon
-                                                className={`h-[17px] w-[17px] shrink-0 transition-colors ${
+                                                className={`h-[17px] w-[17px] shrink-0 ${
                                                     active
-                                                        ? 'text-white'
+                                                        ? '!text-white'
                                                         : 'text-slate-400 group-hover:text-emerald-600'
                                                 }`}
                                             />
                                             {!isCompact && (
-                                                <span className="truncate flex-1">{item.label}</span>
+                                                <span
+                                                    className={`truncate flex-1 ${
+                                                        active ? '!text-white' : ''
+                                                    }`}
+                                                >
+                                                    {item.label}
+                                                </span>
                                             )}
                                             {!isCompact && active && (
                                                 <span className="h-1.5 w-1.5 rounded-full bg-white/90 shrink-0" />
@@ -345,33 +353,41 @@ export function AdminShell({
             <div className="shrink-0 border-t border-slate-100 p-3">
                 <Link
                     href="/admin/settings"
-                    prefetch="hover"
                     title={isCompact ? 'Business Settings' : undefined}
                     aria-current={isItemActive('/admin/settings') ? 'page' : undefined}
                     onClick={() => {
                         setPendingPath('/admin/settings');
                         if (isMobileDrawer) setMobileOpen(false);
                     }}
-                    style={{
-                        backgroundColor: isItemActive('/admin/settings') ? '#059669' : undefined,
-                        color: isItemActive('/admin/settings') ? '#ffffff' : '#475569',
-                    }}
-                    className={`group flex items-center rounded-xl py-2.5 text-[13px] no-underline transition-all duration-150 ${
+                    style={
+                        isItemActive('/admin/settings')
+                            ? { backgroundColor: '#059669', color: '#ffffff' }
+                            : { color: '#475569' }
+                    }
+                    className={`group flex items-center rounded-xl py-2.5 text-[13px] no-underline transition-colors duration-150 ${
                         isCompact ? 'justify-center px-2' : 'gap-2.5 px-3'
                     } ${
                         isItemActive('/admin/settings')
-                            ? 'bg-emerald-600 font-semibold !text-white shadow-sm shadow-emerald-600/25'
-                            : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800'
+                            ? 'bg-emerald-600 font-semibold !text-white hover:!text-white focus:!text-white active:!text-white shadow-sm shadow-emerald-600/25'
+                            : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800 active:!text-emerald-900'
                     }`}
                 >
                     <Settings
                         className={`h-[17px] w-[17px] shrink-0 ${
                             isItemActive('/admin/settings')
-                                ? 'text-white'
+                                ? '!text-white'
                                 : 'text-slate-400 group-hover:text-emerald-600'
                         }`}
                     />
-                    {!isCompact && <span className="truncate flex-1">Business Settings</span>}
+                    {!isCompact && (
+                        <span
+                            className={`truncate flex-1 ${
+                                isItemActive('/admin/settings') ? '!text-white' : ''
+                            }`}
+                        >
+                            Business Settings
+                        </span>
+                    )}
                     {!isCompact && isItemActive('/admin/settings') && (
                         <span className="h-1.5 w-1.5 rounded-full bg-white/90 shrink-0" />
                     )}
@@ -483,6 +499,7 @@ export function AdminShell({
 
                         {/* Right Header Controls */}
                         <div className="flex items-center gap-2.5 shrink-0">
+                            {/* POS link commented out for Admin role separation:
                             <Link
                                 href="/cashier/pos"
                                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors shadow-2xs"
@@ -492,6 +509,7 @@ export function AdminShell({
                             </Link>
 
                             <div className="hidden sm:block h-5 w-px bg-slate-200/80" />
+                            */}
 
                             {/* Lightweight User Dropdown */}
                             <div className="relative" ref={userMenuRef}>
@@ -544,6 +562,7 @@ export function AdminShell({
                                                 <Users className="h-3.5 w-3.5 text-slate-400" />
                                                 Account Profile
                                             </Link>
+                                            {/* POS link commented out for Admin role separation:
                                             <Link
                                                 href="/cashier/pos"
                                                 onClick={() => setUserMenuOpen(false)}
@@ -552,6 +571,7 @@ export function AdminShell({
                                                 <ShoppingCart className="h-3.5 w-3.5 text-slate-400" />
                                                 Launch POS Terminal
                                             </Link>
+                                            */}
                                         </div>
 
                                         <div className="border-t border-slate-100 pt-1">

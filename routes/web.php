@@ -29,8 +29,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         return redirect()->route('cashier.pos');
     })->name('dashboard');
 
-    // Admin module routes
-    Route::prefix('admin')->name('admin.')->group(function () {
+    // Admin module routes (Admin accounts only)
+    Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function () {
         Route::get('/dashboard', [AdminDashboardController::class, 'index'])->name('dashboard');
 
         // Module 2: Unit of Measure (UOM)
@@ -85,8 +85,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::put('/settings', [BusinessSettingController::class, 'update'])->name('settings.update');
     });
 
-    // Cashier module routes
-    Route::prefix('cashier')->name('cashier.')->group(function () {
+    // Cashier module routes (Cashier accounts only)
+    Route::prefix('cashier')->name('cashier.')->middleware('role:cashier')->group(function () {
         Route::get('/pos', [PosController::class, 'index'])->name('pos');
         Route::get('/pos/products', [PosController::class, 'searchProducts'])->name('pos.products');
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->name('pos.checkout');

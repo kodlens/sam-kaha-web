@@ -42,18 +42,18 @@ class PosController extends Controller
         $user = $request->user();
         $activeShift = $user->activeShift();
 
-        // If admin has no active shift, auto-open an admin session shift for instant POS access
-        if ($user->isAdmin() && ! $activeShift) {
-            $activeShift = CashierShift::create([
-                'cashier_id' => $user->id,
-                'device_terminal_id' => 'ADMIN-TERM',
-                'opening_float' => 2000.00,
-                'expected_cash' => 2000.00,
-                'status' => 'open',
-                'opened_at' => Carbon::now(),
-                'notes' => 'Administrator POS session active.',
-            ]);
-        }
+        // Disabled auto-creation of ADMIN-TERM shift so Admin accounts never silently open cash drawers:
+        // if ($user->isAdmin() && ! $activeShift) {
+        //     $activeShift = CashierShift::create([
+        //         'cashier_id' => $user->id,
+        //         'device_terminal_id' => 'ADMIN-TERM',
+        //         'opening_float' => 2000.00,
+        //         'expected_cash' => 2000.00,
+        //         'status' => 'open',
+        //         'opened_at' => Carbon::now(),
+        //         'notes' => 'Administrator POS session active.',
+        //     ]);
+        // }
 
         if ($activeShift) {
             $activeShift->load(['cashDrops']);
@@ -199,17 +199,18 @@ class PosController extends Controller
         $user = $request->user();
         $shift = $user->activeShift();
 
-        if (! $shift && $user->isAdmin()) {
-            $shift = CashierShift::create([
-                'cashier_id' => $user->id,
-                'device_terminal_id' => 'ADMIN-TERM',
-                'opening_float' => 2000.00,
-                'expected_cash' => 2000.00,
-                'status' => 'open',
-                'opened_at' => Carbon::now(),
-                'notes' => 'Administrator POS session active.',
-            ]);
-        }
+        // Disabled auto-creation of ADMIN-TERM shift on checkout:
+        // if (! $shift && $user->isAdmin()) {
+        //     $shift = CashierShift::create([
+        //         'cashier_id' => $user->id,
+        //         'device_terminal_id' => 'ADMIN-TERM',
+        //         'opening_float' => 2000.00,
+        //         'expected_cash' => 2000.00,
+        //         'status' => 'open',
+        //         'opened_at' => Carbon::now(),
+        //         'notes' => 'Administrator POS session active.',
+        //     ]);
+        // }
 
         if (! $shift) {
             if ($request->wantsJson()) {

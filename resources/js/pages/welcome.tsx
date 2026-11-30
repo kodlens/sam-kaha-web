@@ -20,9 +20,21 @@ export default function Welcome() {
     const { businessTagline } = useBusinessSettings();
     const user = auth?.user;
 
-    const cashierHref = user ? '/cashier/pos' : '/login';
-    const adminHref = user ? '/admin/dashboard' : '/login';
-    const primaryHref = user ? '/dashboard' : '/login';
+    const cashierHref = user
+        ? user.role === 'cashier'
+            ? '/cashier/pos'
+            : '/admin/dashboard'
+        : '/login';
+    const adminHref = user
+        ? user.role === 'admin'
+            ? '/admin/dashboard'
+            : '/cashier/pos'
+        : '/login';
+    const primaryHref = user
+        ? user.role === 'admin'
+            ? '/admin/dashboard'
+            : '/cashier/pos'
+        : '/login';
 
     const capabilities = [
         {

@@ -9,7 +9,7 @@ import {
     Package,
     Percent,
     Pill,
-    ShoppingCart,
+    // ShoppingCart,
     TriangleAlert,
     Users,
 } from 'lucide-react';
@@ -111,11 +111,13 @@ export default function AdminDashboard({ metrics }: AdminDashboardProps) {
                     <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                         <Link
                             href="/admin/reports"
-                            className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-emerald-700 transition-colors"
+                            style={{ color: '#ffffff' }}
+                            className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white no-underline hover:bg-emerald-500 transition-colors shadow-2xs"
                         >
-                            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                            Sales Report
+                            <FileSpreadsheet className="h-4 w-4" />
+                            Sales & Tax Reports
                         </Link>
+                        {/* POS link commented out for Admin role separation:
                         <Link
                             href="/cashier/pos"
                             className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors shadow-2xs"
@@ -123,6 +125,7 @@ export default function AdminDashboard({ metrics }: AdminDashboardProps) {
                             <ShoppingCart className="h-4 w-4" />
                             Launch POS Terminal
                         </Link>
+                        */}
                     </div>
                 </div>
 
