@@ -317,21 +317,21 @@ export function AdminShell({
                                                 isCompact ? 'justify-center px-2' : 'gap-2.5 px-3'
                                             } ${
                                                 active
-                                                    ? 'bg-emerald-600 font-semibold !text-white hover:!text-white focus:!text-white active:!text-white shadow-sm shadow-emerald-600/25'
-                                                    : 'font-medium text-slate-600 hover:bg-emerald-50 hover:!text-emerald-800 active:!text-emerald-900'
+                                                    ? 'bg-emerald-600 font-semibold text-white! hover:text-white! focus:!text-white active:!text-white shadow-sm shadow-emerald-600/25'
+                                                    : 'font-medium text-slate-600 hover:bg-emerald-50 hover:text-emerald-800! active:!text-emerald-900'
                                             }`}
                                         >
                                             <Icon
-                                                className={`h-[17px] w-[17px] shrink-0 ${
+                                                className={`h-4.25 w-4.25 shrink-0 ${
                                                     active
-                                                        ? '!text-white'
+                                                        ? 'text-white!'
                                                         : 'text-slate-400 group-hover:text-emerald-600'
                                                 }`}
                                             />
                                             {!isCompact && (
                                                 <span
                                                     className={`truncate flex-1 ${
-                                                        active ? '!text-white' : ''
+                                                        active ? 'text-white!' : ''
                                                     }`}
                                                 >
                                                     {item.label}
