@@ -1,18 +1,35 @@
 import qz from 'qz-tray';
 import { buildCsrfHeaders } from '@/lib/csrf';
+import {
+    buildCashDrawerKickEscPos,
+    type CashDrawerPin,
+} from '@/lib/escpos-58mm';
 
 export type PrintMode = 'qz' | 'browser';
+export type QzConnectionType = 'printer' | 'serial';
+export type DrawerKickMode = 'cash_only' | 'all' | 'off';
 
 const STORAGE_PRINTER_KEY = 'sampos.qz_printer_name';
 const STORAGE_MODE_KEY = 'sampos.print_mode';
+const STORAGE_CONN_TYPE_KEY = 'sampos.qz_connection_type';
+const STORAGE_SERIAL_PORT_KEY = 'sampos.qz_serial_port';
+const STORAGE_SERIAL_BAUD_KEY = 'sampos.qz_serial_baud';
+const STORAGE_DRAWER_MODE_KEY = 'sampos.drawer_kick_mode';
+const STORAGE_DRAWER_PIN_KEY = 'sampos.drawer_kick_pin';
 
 const VIRTUAL_PRINTER_PATTERN =
     /microsoft print to pdf|xps document writer|onenote|fax|send to/i;
 const THERMAL_PRINTER_HINT =
-    /58|pos|thermal|receipt|xp-|pt-|mpt|goojprt|xprinter|bluetooth|bt|rp58|zj-58/i;
+    /usb|epson|star|bixolon|hprt|rongta|munbyn|generic|58|80|pos|thermal|receipt|xp-|pt-|mpt|goojprt|xprinter|bluetooth|bt|rp58|zj-58/i;
 
 let securityConfigured = false;
 let connectingPromise: Promise<boolean> | null = null;
+
+function notifySettingsChanged(): void {
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sampos:qz-settings-changed'));
+    }
+}
 
 function ensureQzSecurity(): void {
     if (securityConfigured || typeof window === 'undefined') return;
@@ -74,7 +91,7 @@ export function setSavedPrinterName(printerName: string): void {
     } else {
         window.localStorage.removeItem(STORAGE_PRINTER_KEY);
     }
-    window.dispatchEvent(new CustomEvent('sampos:qz-settings-changed'));
+    notifySettingsChanged();
 }
 
 export function getSavedPrintMode(): PrintMode {
@@ -86,7 +103,91 @@ export function getSavedPrintMode(): PrintMode {
 export function setSavedPrintMode(mode: PrintMode): void {
     if (typeof window === 'undefined') return;
     window.localStorage.setItem(STORAGE_MODE_KEY, mode);
-    window.dispatchEvent(new CustomEvent('sampos:qz-settings-changed'));
+    notifySettingsChanged();
+}
+
+export function getSavedConnectionType(): QzConnectionType {
+    if (typeof window === 'undefined') return 'printer';
+    const raw = window.localStorage.getItem(STORAGE_CONN_TYPE_KEY);
+    return raw === 'serial' ? 'serial' : 'printer';
+}
+
+export function setSavedConnectionType(type: QzConnectionType): void {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(STORAGE_CONN_TYPE_KEY, type);
+    notifySettingsChanged();
+}
+
+export function getSavedSerialPort(): string {
+    if (typeof window === 'undefined') return '';
+    return window.localStorage.getItem(STORAGE_SERIAL_PORT_KEY)?.trim() || '';
+}
+
+export function setSavedSerialPort(port: string): void {
+    if (typeof window === 'undefined') return;
+    const trimmed = port.trim();
+    if (trimmed) {
+        window.localStorage.setItem(STORAGE_SERIAL_PORT_KEY, trimmed);
+    } else {
+        window.localStorage.removeItem(STORAGE_SERIAL_PORT_KEY);
+    }
+    notifySettingsChanged();
+}
+
+export function getSavedBaudRate(): number {
+    if (typeof window === 'undefined') return 9600;
+    const parsed = Number(
+        window.localStorage.getItem(STORAGE_SERIAL_BAUD_KEY) || 9600,
+    );
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 9600;
+}
+
+export function setSavedBaudRate(baudRate: number): void {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(STORAGE_SERIAL_BAUD_KEY, String(baudRate));
+    notifySettingsChanged();
+}
+
+export function getSavedDrawerKickMode(): DrawerKickMode {
+    if (typeof window === 'undefined') return 'cash_only';
+    const raw = window.localStorage.getItem(STORAGE_DRAWER_MODE_KEY);
+    if (raw === 'all' || raw === 'off' || raw === 'cash_only') {
+        return raw;
+    }
+    return 'cash_only';
+}
+
+export function setSavedDrawerKickMode(mode: DrawerKickMode): void {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(STORAGE_DRAWER_MODE_KEY, mode);
+    notifySettingsChanged();
+}
+
+export function getSavedDrawerPin(): CashDrawerPin {
+    if (typeof window === 'undefined') return 2;
+    return window.localStorage.getItem(STORAGE_DRAWER_PIN_KEY) === '5' ? 5 : 2;
+}
+
+export function setSavedDrawerPin(pin: CashDrawerPin): void {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(STORAGE_DRAWER_PIN_KEY, String(pin));
+    notifySettingsChanged();
+}
+
+export function shouldKickDrawerForPayment(paymentMethod?: string): boolean {
+    const mode = getSavedDrawerKickMode();
+    if (mode === 'off') return false;
+    if (mode === 'all') return true;
+    return (paymentMethod || 'cash').toLowerCase() === 'cash';
+}
+
+export function getActiveQzTargetLabel(): string {
+    if (getSavedPrintMode() !== 'qz') return '';
+    if (getSavedConnectionType() === 'serial') {
+        const port = getSavedSerialPort();
+        return port ? `${port} (${getSavedBaudRate()} baud)` : '';
+    }
+    return getSavedPrinterName();
 }
 
 export function isQzConnected(): boolean {
@@ -130,6 +231,20 @@ export async function listQzPrinters(): Promise<string[]> {
         return result;
     }
     return result ? [result] : [];
+}
+
+export async function listQzSerialPorts(): Promise<string[]> {
+    const connected = await connectQz();
+    if (!connected) {
+        return [];
+    }
+
+    try {
+        const ports = await qz.serial.findPorts();
+        return Array.isArray(ports) ? ports : [];
+    } catch {
+        return [];
+    }
 }
 
 export async function getDefaultQzPrinter(): Promise<string | null> {
@@ -182,7 +297,7 @@ export class QzPrintError extends Error {
 
 export async function printRawEscPos(
     escPosPayload: string,
-    explicitPrinter?: string,
+    explicitTarget?: string,
     jobName = 'SamPOS Thermal Slip',
 ): Promise<string> {
     const connected = await connectQz();
@@ -193,11 +308,55 @@ export async function printRawEscPos(
         );
     }
 
+    const connType = getSavedConnectionType();
+
+    if (connType === 'serial') {
+        const ports = await listQzSerialPorts();
+        let targetPort = (explicitTarget ?? getSavedSerialPort()).trim();
+
+        if (targetPort && ports.length > 0 && !ports.includes(targetPort)) {
+            const matched = ports.find(
+                (p) => p.toLowerCase() === targetPort.toLowerCase(),
+            );
+            targetPort = matched || '';
+        }
+
+        if (!targetPort) {
+            throw new QzPrintError(
+                'NO_PRINTER_SELECTED',
+                'Please select your USB-Serial / COM port first.',
+            );
+        }
+
+        const baudRate = getSavedBaudRate();
+        try {
+            await qz.serial.openPort(targetPort, {
+                baudRate,
+                dataBits: 8,
+                stopBits: '1',
+                parity: 'NONE',
+                flowControl: 'NONE',
+            });
+            await qz.serial.sendData(targetPort, {
+                type: 'PLAIN',
+                data: escPosPayload,
+            });
+            return `${targetPort} (Serial)`;
+        } catch (err: unknown) {
+            const msg =
+                err instanceof Error
+                    ? err.message
+                    : `Failed to write ESC/POS data to ${targetPort}.`;
+            throw new QzPrintError('PRINT_FAILED', msg);
+        } finally {
+            await qz.serial.closePort(targetPort).catch(() => {});
+        }
+    }
+
     const printers = await listQzPrinters();
-    let targetPrinter = (explicitPrinter ?? getSavedPrinterName()).trim();
+    let targetPrinter = (explicitTarget ?? getSavedPrinterName()).trim();
 
     if (targetPrinter && !printers.includes(targetPrinter)) {
-        // Case-insensitive match fallback
         const matched = printers.find(
             (p) => p.toLowerCase() === targetPrinter.toLowerCase(),
         );
@@ -216,7 +375,7 @@ export async function printRawEscPos(
     if (!targetPrinter) {
         throw new QzPrintError(
             'NO_PRINTER_SELECTED',
-            'Please select your 58mm thermal printer first.',
+            'Please select your USB or Bluetooth 58mm thermal printer first.',
         );
     }
 
@@ -243,4 +402,12 @@ export async function printRawEscPos(
                 : 'Failed to send raw ESC/POS data via QZ Tray.';
         throw new QzPrintError('PRINT_FAILED', msg);
     }
+}
+
+export async function kickCashDrawer(
+    explicitTarget?: string,
+    pin?: CashDrawerPin,
+): Promise<string> {
+    const command = buildCashDrawerKickEscPos(pin ?? getSavedDrawerPin());
+    return printRawEscPos(command, explicitTarget, 'SamPOS Cash Drawer Kick');
 }

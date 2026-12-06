@@ -31,7 +31,7 @@ import {
 import PharmaLogo from '@/components/pharma-logo';
 import QzPrinterModal from '@/components/qz-printer-modal';
 import ShiftReadingSlip from '@/components/shift-reading-slip';
-import { getSavedPrinterName, getSavedPrintMode } from '@/lib/qz-printer';
+import { getActiveQzTargetLabel } from '@/lib/qz-printer';
 import type { User } from '@/types';
 import type { CashierShift } from '@/types/pharmacy';
 
@@ -79,17 +79,13 @@ export default function CashierLayout({
     const [isReadingModalOpen, setIsReadingModalOpen] = useState(false);
     const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
     const [savedPrinterLabel, setSavedPrinterLabel] = useState<string>(() =>
-        typeof window !== 'undefined' && getSavedPrintMode() === 'qz'
-            ? getSavedPrinterName()
-            : '',
+        typeof window !== 'undefined' ? getActiveQzTargetLabel() : '',
     );
     const [readingType, setReadingType] = useState<'X-Reading' | 'Z-Reading'>('X-Reading');
 
     useEffect(() => {
         const syncPrinter = () => {
-            setSavedPrinterLabel(
-                getSavedPrintMode() === 'qz' ? getSavedPrinterName() : '',
-            );
+            setSavedPrinterLabel(getActiveQzTargetLabel());
         };
         window.addEventListener('sampos:qz-settings-changed', syncPrinter);
         return () => window.removeEventListener('sampos:qz-settings-changed', syncPrinter);

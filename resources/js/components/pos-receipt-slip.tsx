@@ -10,8 +10,10 @@ import {
 import { buildSalesOrderEscPos } from '@/lib/escpos-58mm';
 import {
     QzPrintError,
+    getSavedDrawerPin,
     getSavedPrintMode,
     printRawEscPos,
+    shouldKickDrawerForPayment,
 } from '@/lib/qz-printer';
 import { printThermalElement } from '@/lib/thermal-print';
 import type { Transaction } from '@/types/pharmacy';
@@ -21,6 +23,7 @@ interface PosReceiptSlipProps {
     onPrint?: () => void;
     onPrinted?: () => void;
     autoFocusPrint?: boolean;
+    kickDrawerOnPrint?: boolean;
 }
 
 export default function PosReceiptSlip({
@@ -28,6 +31,7 @@ export default function PosReceiptSlip({
     onPrint,
     onPrinted,
     autoFocusPrint = true,
+    kickDrawerOnPrint = false,
 }: PosReceiptSlipProps) {
     const receiptRef = useRef<HTMLDivElement>(null);
     const printButtonRef = useRef<HTMLButtonElement>(null);
@@ -61,16 +65,27 @@ export default function PosReceiptSlip({
         async (explicitPrinter?: string) => {
             setIsPrinting(true);
             try {
-                const payload = buildSalesOrderEscPos(transaction, {
-                    businessName,
-                    businessTagline,
-                    businessAddress,
-                    fdaLtoNumber,
-                    tinNumber,
-                    receiptTitle,
-                    receiptFooterNote,
-                    showBirTaxBreakdown,
-                });
+                const shouldKick = Boolean(
+                    kickDrawerOnPrint &&
+                    shouldKickDrawerForPayment(transaction.payment_method),
+                );
+                const payload = buildSalesOrderEscPos(
+                    transaction,
+                    {
+                        businessName,
+                        businessTagline,
+                        businessAddress,
+                        fdaLtoNumber,
+                        tinNumber,
+                        receiptTitle,
+                        receiptFooterNote,
+                        showBirTaxBreakdown,
+                    },
+                    {
+                        kickDrawer: shouldKick,
+                        drawerPin: getSavedDrawerPin(),
+                    },
+                );
                 const usedPrinter = await printRawEscPos(
                     payload,
                     explicitPrinter,
@@ -108,6 +123,7 @@ export default function PosReceiptSlip({
             businessName,
             businessTagline,
             fdaLtoNumber,
+            kickDrawerOnPrint,
             onPrinted,
             receiptFooterNote,
             receiptTitle,
@@ -206,7 +222,8 @@ export default function PosReceiptSlip({
                     return;
                 }
                 if (
-                    (tag === 'BUTTON' || active.getAttribute('role') === 'button') &&
+                    (tag === 'BUTTON' ||
+                        active.getAttribute('role') === 'button') &&
                     active !== printButtonRef.current
                 ) {
                     return;

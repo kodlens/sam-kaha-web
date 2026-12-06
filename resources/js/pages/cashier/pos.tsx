@@ -1680,6 +1680,7 @@ export default function PosTerminal({
                 {completedTransaction && (
                     <PosReceiptSlip
                         transaction={completedTransaction}
+                        kickDrawerOnPrint={true}
                         onPrinted={() => {
                             setIsReceiptModalOpen(false);
                             setCompletedTransaction(null);

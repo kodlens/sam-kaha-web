@@ -27,6 +27,15 @@ declare module 'qz-tray' {
         options?: Record<string, unknown>;
     }
 
+    export interface QzSerialOptions {
+        baudRate?: number;
+        dataBits?: number;
+        stopBits?: string | number;
+        parity?: 'NONE' | 'EVEN' | 'ODD' | 'MARK' | 'SPACE';
+        flowControl?: 'NONE' | 'XONXOFF' | 'RTSCTS';
+        encoding?: string;
+    }
+
     export type QzPrintItem = string | QzRawPrintData;
 
     const qz: {
@@ -39,6 +48,18 @@ declare module 'qz-tray' {
         printers: {
             find(query?: string): Promise<string | string[]>;
             getDefault(): Promise<string>;
+        };
+        serial: {
+            findPorts(): Promise<string[]>;
+            openPort(port: string, options?: QzSerialOptions): Promise<void>;
+            sendData(
+                port: string,
+                data:
+                    | string
+                    | { type?: 'PLAIN' | 'HEX' | 'BASE64'; data: string },
+                options?: QzSerialOptions,
+            ): Promise<void>;
+            closePort(port: string): Promise<void>;
         };
         configs: {
             create(

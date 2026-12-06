@@ -1,6 +1,8 @@
 import { APPLICATION_FOOTER_NAME } from '@/hooks/use-business-settings';
 import type { CashierShift, Transaction } from '@/types/pharmacy';
 
+export type CashDrawerPin = 2 | 5;
+
 export interface EscPosBusinessInfo {
     businessName: string;
     businessTagline: string;
@@ -140,11 +142,27 @@ function formatRow(
 }
 
 /**
+ * Builds the standard ESC/POS cash drawer kick pulse (`ESC p m t1 t2`)
+ * for an RJ11/RJ12 cash drawer plugged into the printer's DK port.
+ *
+ * - Pin 2 (`m = 0`): standard for ~95% of drawers (Xprinter, Epson, Posiflex, etc.)
+ * - Pin 5 (`m = 1`): secondary/Pin-5 wired drawers
+ */
+export function buildCashDrawerKickEscPos(pin: CashDrawerPin = 2): string {
+    const pinByte = pin === 5 ? '\x01' : '\x00';
+    return `${ESC}p${pinByte}\x19\xFA`;
+}
+
+/**
  * Builds a complete 58mm (32-column) raw ESC/POS payload for a POS Sales Order / Receipt.
  */
 export function buildSalesOrderEscPos(
     transaction: Transaction,
     settings: EscPosBusinessInfo,
+    options?: {
+        kickDrawer?: boolean;
+        drawerPin?: CashDrawerPin;
+    },
 ): string {
     const subtotal = Number(transaction.subtotal || 0);
     const vatableSales = Number(transaction.vatable_sales || 0);
@@ -292,6 +310,10 @@ export function buildSalesOrderEscPos(
     }
     out += centerLines(`POS Software: ${APPLICATION_FOOTER_NAME}`);
     out += '\n\n\n';
+
+    if (options?.kickDrawer) {
+        out += buildCashDrawerKickEscPos(options.drawerPin ?? 2);
+    }
 
     return out;
 }
