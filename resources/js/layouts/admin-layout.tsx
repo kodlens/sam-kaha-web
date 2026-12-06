@@ -4,6 +4,7 @@ import {
     ArrowLeftRight,
     Boxes,
     ChevronRight,
+    ClipboardList,
     Clock,
     FileSpreadsheet,
     FolderTree,
@@ -116,6 +117,12 @@ const NAV_SECTIONS: NavSection[] = [
                 label: 'Sales & Print Reports',
                 href: '/admin/reports',
                 icon: FileSpreadsheet,
+            },
+            {
+                key: '/admin/inventory-reports',
+                label: 'Inventory Reports',
+                href: '/admin/inventory-reports',
+                icon: ClipboardList,
             },
             {
                 key: '/admin/staff',

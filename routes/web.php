@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\DiscountController;
 use App\Http\Controllers\Admin\InventoryAdjustmentController;
+use App\Http\Controllers\Admin\InventoryReportController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ReportController;
 use App\Http\Controllers\Admin\ShiftAuditController;
@@ -85,6 +86,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Module 8: Printable BIR & Management Reports
         Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
         Route::get('/reports/sales/pdf', [ReportController::class, 'exportSalesPdf'])->name('reports.sales.pdf');
+
+        // Module 8B: Dedicated Inventory Valuation, Reorder & Expiry Reports
+        Route::get('/inventory-reports', [InventoryReportController::class, 'index'])->name('inventory-reports.index');
+        Route::get('/inventory-reports/pdf', [InventoryReportController::class, 'exportPdf'])->name('inventory-reports.pdf');
 
         // Module 9: Business & Website Settings
         Route::get('/settings', [BusinessSettingController::class, 'edit'])->name('settings.edit');
