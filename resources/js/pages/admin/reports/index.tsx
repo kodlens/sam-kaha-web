@@ -171,7 +171,14 @@ export default function AdminReportsIndex({
     const { auth } = usePage().props as unknown as {
         auth?: { user?: { name?: string; role?: string } };
     };
-    const { businessName, businessTagline } = useBusinessSettings();
+    const {
+        businessName,
+        businessTagline,
+        businessAddress,
+        fdaLtoNumber,
+        tinNumber,
+        receiptTitle,
+    } = useBusinessSettings();
 
     const [dateFrom, setDateFrom] = useState<string>(filters.date_from);
     const [dateTo, setDateTo] = useState<string>(filters.date_to);
@@ -180,7 +187,6 @@ export default function AdminReportsIndex({
     const [includeInvoicesOnPrint, setIncludeInvoicesOnPrint] = useState<boolean>(true);
     const [invoiceSearch, setInvoiceSearch] = useState<string>('');
     const [selectedReceiptTx, setSelectedReceiptTx] = useState<Transaction | null>(null);
-    const [printingSlipOnly, setPrintingSlipOnly] = useState<boolean>(false);
     const [isFiltering, setIsFiltering] = useState<boolean>(false);
 
     const applyReportFilters = (next: {
@@ -260,14 +266,6 @@ export default function AdminReportsIndex({
 
     const handleDownloadPdf = () => {
         window.location.href = buildPdfUrl(true);
-    };
-
-    const handlePrintSingleReceipt = () => {
-        setPrintingSlipOnly(true);
-        setTimeout(() => {
-            window.print();
-            setPrintingSlipOnly(false);
-        }, 80);
     };
 
     const filteredTransactions = useMemo(() => {
@@ -452,45 +450,38 @@ export default function AdminReportsIndex({
         >
             <Head title="Daily / Period Sales Report" />
 
-            {/* Dedicated A4 Print Stylesheet */}
-            <style>{`
-                @media print {
-                    @page {
-                        size: A4 portrait;
-                        margin: 10mm 12mm;
+            {/* Dedicated A4 Print Stylesheet (disabled while 58mm receipt modal is open) */}
+            {!selectedReceiptTx && (
+                <style>{`
+                    @media print {
+                        @page {
+                            size: A4 portrait;
+                            margin: 10mm 12mm;
+                        }
+                        body {
+                            background: #ffffff !important;
+                            color: #0f172a !important;
+                            -webkit-print-color-adjust: exact;
+                            print-color-adjust: exact;
+                        }
+                        .no-print {
+                            display: none !important;
+                        }
+                        .print-avoid-break {
+                            break-inside: avoid;
+                            page-break-inside: avoid;
+                        }
+                        #printable-sales-report {
+                            box-shadow: none !important;
+                            border: none !important;
+                            padding: 0 !important;
+                            margin: 0 !important;
+                            max-width: 100% !important;
+                            width: 100% !important;
+                        }
                     }
-                    body {
-                        background: #ffffff !important;
-                        color: #0f172a !important;
-                        -webkit-print-color-adjust: exact;
-                        print-color-adjust: exact;
-                    }
-                    .no-print {
-                        display: none !important;
-                    }
-                    .print-avoid-break {
-                        break-inside: avoid;
-                        page-break-inside: avoid;
-                    }
-                    #printable-sales-report {
-                        box-shadow: none !important;
-                        border: none !important;
-                        padding: 0 !important;
-                        margin: 0 !important;
-                        max-width: 100% !important;
-                        width: 100% !important;
-                    }
-                    ${
-                        printingSlipOnly
-                            ? `
-                    #printable-sales-report {
-                        display: none !important;
-                    }
-                    `
-                            : ''
-                    }
-                }
-            `}</style>
+                `}</style>
+            )}
 
             {/* ==================== SCREEN CONTROLS (HIDDEN ON PRINT) ==================== */}
             <div className="space-y-4 mb-6 no-print">
@@ -684,10 +675,19 @@ export default function AdminReportsIndex({
                                 {businessTagline}
                             </p>
                         )}
-                        <p className="text-[11px] text-slate-500 m-0">
-                            TIN: 000-123-456-00000 VAT Reg. • FDA LTO No: CDRR-NCR-DS-987654
-                        </p>
-                        <p className="text-[11px] text-slate-500 m-0">Metro Manila, Philippines</p>
+                        {(tinNumber || fdaLtoNumber) && (
+                            <p className="text-[11px] text-slate-500 m-0">
+                                {[
+                                    tinNumber ? `TIN: ${tinNumber}` : null,
+                                    fdaLtoNumber ? `FDA LTO No: ${fdaLtoNumber}` : null,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' • ')}
+                            </p>
+                        )}
+                        {businessAddress && (
+                            <p className="text-[11px] text-slate-500 m-0">{businessAddress}</p>
+                        )}
                     </div>
 
                     <div className="sm:text-right">
@@ -1246,24 +1246,21 @@ export default function AdminReportsIndex({
                 </div>
             </div>
 
-            {/* ==================== 80MM THERMAL RECEIPT REPRINT MODAL ==================== */}
+            {/* ==================== 58MM THERMAL RECEIPT REPRINT MODAL ==================== */}
             <Modal
                 open={!!selectedReceiptTx}
                 onCancel={() => setSelectedReceiptTx(null)}
                 footer={null}
-                width={420}
+                width={340}
                 title={
                     selectedReceiptTx
-                        ? `Invoice ${selectedReceiptTx.invoice_number}`
-                        : 'Official Receipt'
+                        ? `${receiptTitle} ${selectedReceiptTx.invoice_number}`
+                        : receiptTitle
                 }
                 destroyOnHidden
             >
                 {selectedReceiptTx && (
-                    <PosReceiptSlip
-                        transaction={selectedReceiptTx}
-                        onPrint={handlePrintSingleReceipt}
-                    />
+                    <PosReceiptSlip transaction={selectedReceiptTx} />
                 )}
             </Modal>
         </AdminLayout>

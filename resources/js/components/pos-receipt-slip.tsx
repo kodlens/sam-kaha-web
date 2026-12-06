@@ -1,7 +1,19 @@
-import React from 'react';
-import { Button, Tag, Divider } from 'antd';
-import { PrinterOutlined, CheckCircleFilled } from '@ant-design/icons';
-import { APPLICATION_FOOTER_NAME, useBusinessSettings } from '@/hooks/use-business-settings';
+import React, { useRef, useState } from 'react';
+import { Button, Tooltip, message } from 'antd';
+import { PrinterOutlined, SettingOutlined } from '@ant-design/icons';
+import QzPrinterModal from '@/components/qz-printer-modal';
+import ThermalPrintStyles from '@/components/thermal-print-styles';
+import {
+    APPLICATION_FOOTER_NAME,
+    useBusinessSettings,
+} from '@/hooks/use-business-settings';
+import { buildSalesOrderEscPos } from '@/lib/escpos-58mm';
+import {
+    QzPrintError,
+    getSavedPrintMode,
+    printRawEscPos,
+} from '@/lib/qz-printer';
+import { printThermalElement } from '@/lib/thermal-print';
 import type { Transaction } from '@/types/pharmacy';
 
 interface PosReceiptSlipProps {
@@ -9,14 +21,86 @@ interface PosReceiptSlipProps {
     onPrint?: () => void;
 }
 
-export default function PosReceiptSlip({ transaction, onPrint }: PosReceiptSlipProps) {
-    const { businessName, businessTagline } = useBusinessSettings();
+export default function PosReceiptSlip({
+    transaction,
+    onPrint,
+}: PosReceiptSlipProps) {
+    const receiptRef = useRef<HTMLDivElement>(null);
+    const [isPrinting, setIsPrinting] = useState(false);
+    const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
+    const [pendingPrintAfterSelect, setPendingPrintAfterSelect] =
+        useState(false);
+
+    const {
+        businessName,
+        businessTagline,
+        businessAddress,
+        fdaLtoNumber,
+        tinNumber,
+        receiptTitle,
+        receiptFooterNote,
+        showBirTaxBreakdown,
+    } = useBusinessSettings();
+
+    const executeBrowserPrint = () => {
+        printThermalElement(
+            receiptRef.current,
+            `${receiptTitle} ${transaction.invoice_number}`,
+        );
+    };
+
+    const executeQzPrint = async (explicitPrinter?: string) => {
+        setIsPrinting(true);
+        try {
+            const payload = buildSalesOrderEscPos(transaction, {
+                businessName,
+                businessTagline,
+                businessAddress,
+                fdaLtoNumber,
+                tinNumber,
+                receiptTitle,
+                receiptFooterNote,
+                showBirTaxBreakdown,
+            });
+            const usedPrinter = await printRawEscPos(
+                payload,
+                explicitPrinter,
+                `${receiptTitle} ${transaction.invoice_number}`,
+            );
+            message.success(`Sent to ${usedPrinter}`);
+        } catch (err: unknown) {
+            if (err instanceof QzPrintError) {
+                if (err.code === 'NO_PRINTER_SELECTED') {
+                    setPendingPrintAfterSelect(true);
+                    setIsPrinterModalOpen(true);
+                    return;
+                }
+                if (err.code === 'QZ_NOT_RUNNING') {
+                    message.warning(
+                        'QZ Tray is not detected. Start QZ Tray or use Browser Print.',
+                    );
+                    setPendingPrintAfterSelect(true);
+                    setIsPrinterModalOpen(true);
+                    return;
+                }
+            }
+            message.error(
+                err instanceof Error ? err.message : 'QZ Tray print failed.',
+            );
+        } finally {
+            setIsPrinting(false);
+        }
+    };
 
     const handlePrint = () => {
         if (onPrint) {
             onPrint();
+            return;
+        }
+        if (getSavedPrintMode() === 'qz') {
+            void executeQzPrint();
         } else {
-            window.print();
+            executeBrowserPrint();
         }
     };
 
@@ -30,114 +114,199 @@ export default function PosReceiptSlip({ transaction, onPrint }: PosReceiptSlipP
     const paidAmount = Number(transaction.paid_amount || 0);
     const changeAmount = Number(transaction.change_amount || 0);
 
+    const hasDeductions = vatReliefAmount > 0 || discountAmount > 0;
+
     return (
-        <div className="flex flex-col items-center">
+        <div className="thermal-slip-wrapper flex flex-col items-center">
+            <ThermalPrintStyles />
+
             {/* Action Bar */}
-            <div className="w-full flex justify-end mb-3 no-print">
+            <div className="no-print mb-2.5 flex w-full items-center justify-end gap-1.5">
+                <Tooltip title="QZ Tray / 58mm Printer Settings">
+                    <Button
+                        icon={<SettingOutlined />}
+                        onClick={() => {
+                            setPendingPrintAfterSelect(false);
+                            setIsPrinterModalOpen(true);
+                        }}
+                    />
+                </Tooltip>
                 <Button
                     type="primary"
                     icon={<PrinterOutlined />}
+                    loading={isPrinting}
                     onClick={handlePrint}
-                    className="bg-emerald-600 hover:bg-emerald-500 font-bold"
+                    className="bg-emerald-600 font-bold hover:bg-emerald-500"
                 >
-                    Print Official Receipt (80mm)
+                    Print {receiptTitle} (58mm)
                 </Button>
             </div>
 
-            {/* Thermal POS Receipt Container */}
+            <QzPrinterModal
+                open={isPrinterModalOpen}
+                onClose={() => {
+                    setIsPrinterModalOpen(false);
+                    setPendingPrintAfterSelect(false);
+                }}
+                onSelectAndPrint={
+                    pendingPrintAfterSelect
+                        ? (printer) => void executeQzPrint(printer)
+                        : undefined
+                }
+                onFallbackBrowserPrint={executeBrowserPrint}
+            />
+
+            {/* 58mm Borderless Thermal POS Slip Container */}
             <div
+                ref={receiptRef}
                 id="printable-pos-receipt"
-                className="w-full max-w-[340px] bg-white text-slate-900 font-mono text-[11px] p-5 shadow-md border border-slate-200 rounded-lg selection:bg-emerald-100 leading-snug"
+                className="w-full max-w-[58mm] bg-white px-1.5 py-1 font-mono text-[9.5px] leading-[1.15] text-slate-950 selection:bg-emerald-100"
             >
-                {/* Pharmacy Header */}
-                <div className="text-center pb-2.5 border-b border-dashed border-slate-400">
-                    <p className="font-bold text-sm tracking-wide m-0 uppercase">{businessName}</p>
+                {/* Store Header */}
+                <div className="border-b border-dashed border-slate-400 pb-1 text-center">
+                    <p className="m-0 text-[11px] leading-tight font-bold tracking-tight wrap-break-word uppercase">
+                        {businessName}
+                    </p>
                     {businessTagline && (
-                        <p className="text-[10px] text-slate-600 m-0">{businessTagline}</p>
+                        <p className="m-0 text-[8.5px] leading-tight wrap-break-word text-slate-700">
+                            {businessTagline}
+                        </p>
                     )}
-                    <p className="text-[10px] text-slate-500 m-0">FDA LTO No: CDRR-NCR-DS-987654</p>
-                    <p className="text-[10px] text-slate-500 m-0">TIN: 000-123-456-00000 VAT Reg.</p>
-                    <p className="text-[10px] text-slate-500 m-0">Metro Manila, Philippines</p>
-                    <p className="font-bold text-xs mt-1 m-0 text-slate-800">OFFICIAL SALES RECEIPT</p>
+                    {fdaLtoNumber && (
+                        <p className="m-0 text-[8.5px] leading-tight wrap-break-word text-slate-600">
+                            FDA LTO No: {fdaLtoNumber}
+                        </p>
+                    )}
+                    {tinNumber && (
+                        <p className="m-0 text-[8.5px] leading-tight wrap-break-word text-slate-600">
+                            TIN: {tinNumber}
+                        </p>
+                    )}
+                    {businessAddress && (
+                        <p className="m-0 text-[8.5px] leading-tight wrap-break-word text-slate-600">
+                            {businessAddress}
+                        </p>
+                    )}
+                    <p className="m-0 mt-0.5 text-[9.5px] leading-tight font-bold wrap-break-word text-slate-900 uppercase">
+                        {receiptTitle}
+                    </p>
                 </div>
 
-                {/* Receipt Metadata */}
-                <div className="py-2 border-b border-dashed border-slate-300 space-y-0.5 text-[10px]">
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Invoice No:</span>
-                        <span className="font-bold">{transaction.invoice_number}</span>
+                {/* Slip Metadata */}
+                <div className="border-b border-dashed border-slate-400 py-1 text-[9px] leading-[1.2]">
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">
+                            {showBirTaxBreakdown ? 'Invoice:' : 'Order No:'}
+                        </span>
+                        <span className="text-right font-bold break-all">
+                            {transaction.invoice_number}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Date/Time:</span>
-                        <span>{new Date(transaction.created_at || new Date()).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">Date:</span>
+                        <span className="text-right">
+                            {new Date(
+                                transaction.created_at || new Date(),
+                            ).toLocaleString('en-US', {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                            })}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Cashier:</span>
-                        <span className="font-semibold">{transaction.cashier?.name || 'Cashier'}</span>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">
+                            Cashier:
+                        </span>
+                        <span className="truncate text-right font-semibold">
+                            {transaction.cashier?.name || 'Cashier'}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Payment:</span>
-                        <span className="font-bold uppercase text-emerald-700">{transaction.payment_method}</span>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">
+                            Payment:
+                        </span>
+                        <span className="text-right font-bold text-emerald-700 uppercase">
+                            {transaction.payment_method}
+                        </span>
                     </div>
                     {transaction.payment_reference && (
-                        <div className="flex justify-between">
-                            <span className="text-slate-500">Ref Code:</span>
-                            <span className="font-mono">{transaction.payment_reference}</span>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0 text-slate-600">
+                                Ref:
+                            </span>
+                            <span className="text-right font-mono break-all">
+                                {transaction.payment_reference}
+                            </span>
                         </div>
                     )}
                 </div>
 
                 {/* Customer SC / PWD Info (if discount applied) */}
                 {transaction.customer_name && (
-                    <div className="py-2 border-b border-dashed border-slate-300 text-[10px] space-y-0.5 bg-slate-50 p-1.5 rounded my-1">
-                        <p className="font-bold uppercase text-slate-700 m-0 text-[9px]">Senior Citizen / PWD Details (RA 9994/10754)</p>
-                        <div className="flex justify-between">
-                            <span className="text-slate-500">Name:</span>
-                            <span className="font-bold">{transaction.customer_name}</span>
+                    <div className="border-b border-dashed border-slate-400 py-1 text-[8.5px] leading-[1.2]">
+                        <p className="m-0 font-bold text-slate-800 uppercase">
+                            SC / PWD Details (RA 9994/10754)
+                        </p>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0 text-slate-600">
+                                Name:
+                            </span>
+                            <span className="text-right font-bold wrap-break-word">
+                                {transaction.customer_name}
+                            </span>
                         </div>
-                        <div className="flex justify-between">
-                            <span className="text-slate-500">ID Number:</span>
-                            <span className="font-bold">{transaction.customer_id_number || 'N/A'}</span>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0 text-slate-600">
+                                ID No:
+                            </span>
+                            <span className="text-right font-bold break-all">
+                                {transaction.customer_id_number || 'N/A'}
+                            </span>
                         </div>
                         {transaction.customer_booklet_number && (
-                            <div className="flex justify-between">
-                                <span className="text-slate-500">Booklet No:</span>
-                                <span>{transaction.customer_booklet_number}</span>
+                            <div className="flex justify-between gap-1">
+                                <span className="shrink-0 text-slate-600">
+                                    Booklet:
+                                </span>
+                                <span className="text-right break-all">
+                                    {transaction.customer_booklet_number}
+                                </span>
                             </div>
                         )}
                     </div>
                 )}
 
-                {/* Purchased Items Table */}
-                <div className="py-2 border-b border-dashed border-slate-300">
-                    <div className="grid grid-cols-12 text-[9px] font-bold text-slate-400 uppercase pb-1 border-b border-slate-200">
-                        <span className="col-span-6">Item Description</span>
-                        <span className="col-span-3 text-center">Qty / UOM</span>
-                        <span className="col-span-3 text-right">Amount</span>
+                {/* Purchased Items */}
+                <div className="border-b border-dashed border-slate-400 py-1">
+                    <div className="flex justify-between border-b border-slate-300 pb-0.5 text-[8.5px] font-bold text-slate-600 uppercase">
+                        <span>Item / Qty</span>
+                        <span>Amount</span>
                     </div>
 
-                    <div className="divide-y divide-dotted divide-slate-200 text-[10px]">
+                    <div className="divide-y divide-dotted divide-slate-300 text-[9px] leading-[1.15]">
                         {transaction.items?.map((item, idx) => (
-                            <div key={idx} className="py-1.5 space-y-0.5">
-                                <div className="grid grid-cols-12 items-baseline">
-                                    <div className="col-span-6">
-                                        <p className="font-bold m-0 text-slate-900 leading-tight">
-                                            {item.product?.generic_name ? `${item.product.generic_name} (${item.product.brand_name})` : item.product?.brand_name}
-                                        </p>
-                                        {item.product?.dosage_strength && (
-                                            <p className="text-[9px] text-slate-500 m-0">{item.product.dosage_strength}</p>
-                                        )}
-                                    </div>
-                                    <div className="col-span-3 text-center text-slate-700 font-mono">
-                                        {item.quantity} {item.unit_of_measure?.short_code || item.unit_of_measure?.name}
-                                    </div>
-                                    <div className="col-span-3 text-right font-mono font-bold">
+                            <div key={idx} className="py-0.5">
+                                <p className="m-0 font-bold wrap-break-word text-slate-950">
+                                    {item.product?.generic_name
+                                        ? `${item.product.generic_name} (${item.product.brand_name})`
+                                        : item.product?.brand_name}
+                                    {item.product?.dosage_strength
+                                        ? ` ${item.product.dosage_strength}`
+                                        : ''}
+                                </p>
+                                <div className="flex items-baseline justify-between gap-1 text-[8.5px] text-slate-700">
+                                    <span>
+                                        {item.quantity}{' '}
+                                        {item.unit_of_measure?.short_code ||
+                                            item.unit_of_measure?.name}{' '}
+                                        @ ₱{Number(item.unit_price).toFixed(2)}
+                                        {showBirTaxBreakdown
+                                            ? ` (${item.is_vatable ? (discountAmount > 0 && item.sc_pwd_discountable ? 'VAT-Ex' : 'VAT') : 'Non-VAT'})`
+                                            : ''}
+                                    </span>
+                                    <span className="shrink-0 font-mono text-[9.5px] font-bold text-slate-950">
                                         ₱{Number(item.total_amount).toFixed(2)}
-                                    </div>
-                                </div>
-                                <div className="text-[9px] text-slate-500 flex justify-between">
-                                    <span>@ ₱{Number(item.unit_price).toFixed(2)}</span>
-                                    <span>{item.is_vatable ? (discountAmount > 0 && item.sc_pwd_discountable ? 'VAT-Ex/Disc' : 'Vatable') : 'VAT-Exempt'}</span>
+                                    </span>
                                 </div>
                             </div>
                         ))}
@@ -145,87 +314,128 @@ export default function PosReceiptSlip({ transaction, onPrint }: PosReceiptSlipP
                 </div>
 
                 {/* Amount Totals */}
-                <div className="py-2 border-b border-dashed border-slate-300 space-y-1 text-[11px]">
-                    <div className="flex justify-between">
-                        <span>Gross Subtotal:</span>
-                        <span className="font-mono">₱{subtotal.toFixed(2)}</span>
-                    </div>
+                <div className="border-b border-dashed border-slate-400 py-1 text-[9.5px] leading-[1.2]">
+                    {hasDeductions && (
+                        <div className="flex justify-between gap-1">
+                            <span>Gross Subtotal:</span>
+                            <span className="shrink-0 font-mono">
+                                ₱{subtotal.toFixed(2)}
+                            </span>
+                        </div>
+                    )}
 
                     {vatReliefAmount > 0 && (
-                        <div className="flex justify-between text-blue-700">
-                            <span>Less 12% VAT Exemption:</span>
-                            <span className="font-mono">-₱{vatReliefAmount.toFixed(2)}</span>
+                        <div className="flex justify-between gap-1 text-blue-700">
+                            <span>Less 12% VAT Ex:</span>
+                            <span className="shrink-0 font-mono">
+                                -₱{vatReliefAmount.toFixed(2)}
+                            </span>
                         </div>
                     )}
 
                     {discountAmount > 0 && (
-                        <div className="flex justify-between text-emerald-700 font-semibold">
-                            <span>Less 20% SC/PWD Discount:</span>
-                            <span className="font-mono">-₱{discountAmount.toFixed(2)}</span>
+                        <div className="flex justify-between gap-1 font-semibold text-emerald-700">
+                            <span>Less SC/PWD Disc:</span>
+                            <span className="shrink-0 font-mono">
+                                -₱{discountAmount.toFixed(2)}
+                            </span>
                         </div>
                     )}
 
-                    <div className="flex justify-between pt-1 border-t border-slate-300 font-bold text-xs bg-slate-100 p-1 rounded">
-                        <span>TOTAL AMOUNT DUE:</span>
-                        <span className="font-mono text-sm">₱{totalAmount.toFixed(2)}</span>
+                    <div className="my-0.5 flex items-baseline justify-between gap-1 border-y border-slate-500 py-0.5 text-[10.5px] font-bold">
+                        <span>TOTAL DUE:</span>
+                        <span className="shrink-0 font-mono text-[11px]">
+                            ₱{totalAmount.toFixed(2)}
+                        </span>
                     </div>
 
-                    <div className="flex justify-between pt-1">
-                        <span>Amount Tendered / Paid:</span>
-                        <span className="font-mono font-semibold">₱{paidAmount.toFixed(2)}</span>
+                    <div className="flex justify-between gap-1">
+                        <span>Tendered:</span>
+                        <span className="shrink-0 font-mono font-semibold">
+                            ₱{paidAmount.toFixed(2)}
+                        </span>
                     </div>
-                    <div className="flex justify-between font-bold">
+                    <div className="flex justify-between gap-1 font-bold">
                         <span>Change Due:</span>
-                        <span className="font-mono text-emerald-700">₱{changeAmount.toFixed(2)}</span>
+                        <span className="shrink-0 font-mono text-emerald-700">
+                            ₱{changeAmount.toFixed(2)}
+                        </span>
                     </div>
                 </div>
 
-                {/* BIR Tax Breakdown */}
-                <div className="py-2 border-b border-dashed border-slate-300 text-[9px] text-slate-500 space-y-0.5">
-                    <p className="font-bold uppercase text-slate-400 m-0">BIR Tax Summary:</p>
-                    <div className="flex justify-between">
-                        <span>Vatable Sales:</span>
-                        <span className="font-mono">₱{vatableSales.toFixed(2)}</span>
+                {/* Optional BIR Tax Breakdown */}
+                {showBirTaxBreakdown && (
+                    <div className="border-b border-dashed border-slate-400 py-1 text-[8.5px] leading-[1.2] text-slate-700">
+                        <p className="m-0 font-bold text-slate-600 uppercase">
+                            BIR Tax Summary:
+                        </p>
+                        <div className="flex justify-between gap-1">
+                            <span>Vatable Sales:</span>
+                            <span className="shrink-0 font-mono">
+                                ₱{vatableSales.toFixed(2)}
+                            </span>
+                        </div>
+                        <div className="flex justify-between gap-1">
+                            <span>VAT-Exempt Sales:</span>
+                            <span className="shrink-0 font-mono">
+                                ₱{vatExemptSales.toFixed(2)}
+                            </span>
+                        </div>
+                        <div className="flex justify-between gap-1">
+                            <span>12% VAT:</span>
+                            <span className="shrink-0 font-mono">
+                                ₱{vatAmount.toFixed(2)}
+                            </span>
+                        </div>
+                        <div className="flex justify-between gap-1">
+                            <span>12% VAT Relief:</span>
+                            <span className="shrink-0 font-mono">
+                                ₱{vatReliefAmount.toFixed(2)}
+                            </span>
+                        </div>
                     </div>
-                    <div className="flex justify-between">
-                        <span>VAT-Exempt Sales:</span>
-                        <span className="font-mono">₱{vatExemptSales.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                        <span>12% VAT:</span>
-                        <span className="font-mono">₱{vatAmount.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                        <span>12% VAT Relief:</span>
-                        <span className="font-mono">₱{vatReliefAmount.toFixed(2)}</span>
-                    </div>
-                </div>
+                )}
 
                 {/* Prescription Details (if applicable) */}
                 {transaction.prescription && (
-                    <div className="py-2 border-b border-dashed border-slate-300 text-[9px] text-slate-600 space-y-0.5 bg-slate-50 p-1.5 rounded my-1">
-                        <p className="font-bold uppercase text-slate-700 m-0">Doctor Prescription (Rx) Compliance</p>
-                        <div className="flex justify-between">
-                            <span>Physician:</span>
-                            <span className="font-bold">Dr. {transaction.prescription.doctor_name}</span>
+                    <div className="border-b border-dashed border-slate-400 py-1 text-[8.5px] leading-[1.2] text-slate-700">
+                        <p className="m-0 font-bold text-slate-800 uppercase">
+                            Rx Prescription Details
+                        </p>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0">Physician:</span>
+                            <span className="text-right font-bold wrap-break-word">
+                                Dr. {transaction.prescription.doctor_name}
+                            </span>
                         </div>
-                        <div className="flex justify-between">
-                            <span>PRC Lic No:</span>
-                            <span>{transaction.prescription.doctor_license_no}</span>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0">PRC Lic:</span>
+                            <span className="text-right break-all">
+                                {transaction.prescription.doctor_license_no}
+                            </span>
                         </div>
-                        <div className="flex justify-between">
-                            <span>Patient:</span>
-                            <span>{transaction.prescription.patient_name}</span>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0">Patient:</span>
+                            <span className="text-right wrap-break-word">
+                                {transaction.prescription.patient_name}
+                            </span>
                         </div>
                     </div>
                 )}
 
                 {/* Footer Notice */}
-                <div className="text-center pt-3 text-[9px] text-slate-400 space-y-0.5">
-                    <p className="font-bold text-slate-600 m-0">THANK YOU FOR YOUR PATRONAGE!</p>
-                    <p className="m-0">Generics Act of 1988 (RA 6675) Compliant</p>
-                    <p className="m-0">This serves as your Official Sales Invoice.</p>
-                    <p className="text-[8px] m-0">POS Software: {APPLICATION_FOOTER_NAME}</p>
+                <div className="pt-1 text-center text-[8px] leading-tight text-slate-600">
+                    <p className="m-0 font-bold text-slate-800">
+                        THANK YOU FOR YOUR PATRONAGE!
+                    </p>
+                    {receiptFooterNote && (
+                        <p className="m-0 wrap-break-word">
+                            {receiptFooterNote}
+                        </p>
+                    )}
+                    <p className="m-0 text-[7.5px]">
+                        POS Software: {APPLICATION_FOOTER_NAME}
+                    </p>
                 </div>
             </div>
         </div>

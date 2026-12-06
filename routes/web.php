@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\ShiftAuditController;
 use App\Http\Controllers\Admin\UnitOfMeasureController;
 use App\Http\Controllers\Cashier\PosController;
 use App\Http\Controllers\Cashier\ShiftController;
+use App\Http\Controllers\QzSecurityController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -28,6 +29,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         return redirect()->route('cashier.pos');
     })->name('dashboard');
+
+    // QZ Tray certificate & SHA-512 request signing (Cashier & Admin)
+    Route::get('/qz/certificate', [QzSecurityController::class, 'certificate'])->name('qz.certificate');
+    Route::get('/qz/certificate/download', [QzSecurityController::class, 'downloadCertificate'])->name('qz.certificate.download');
+    Route::post('/qz/sign', [QzSecurityController::class, 'sign'])->name('qz.sign');
 
     // Admin module routes (Admin accounts only)
     Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function () {

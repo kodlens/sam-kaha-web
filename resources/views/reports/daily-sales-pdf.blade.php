@@ -326,8 +326,18 @@
                 @if(!empty($business['business_tagline']))
                     <div class="store-sub">{{ $business['business_tagline'] }}</div>
                 @endif
-                <div class="store-meta">TIN: 000-123-456-00000 VAT Reg. &bull; FDA LTO No: CDRR-NCR-DS-987654</div>
-                <div class="store-meta">Metro Manila, Philippines</div>
+                @php
+                    $regulatoryMeta = array_values(array_filter([
+                        !empty($business['tin_number']) ? 'TIN: ' . $business['tin_number'] : null,
+                        !empty($business['fda_lto_number']) ? 'FDA LTO No: ' . $business['fda_lto_number'] : null,
+                    ]));
+                @endphp
+                @if(count($regulatoryMeta) > 0)
+                    <div class="store-meta">{!! implode(' &bull; ', array_map('e', $regulatoryMeta)) !!}</div>
+                @endif
+                @if(!empty($business['business_address']))
+                    <div class="store-meta">{{ $business['business_address'] }}</div>
+                @endif
             </td>
             <td style="width: 44%; text-align: right;">
                 <div class="report-badge">

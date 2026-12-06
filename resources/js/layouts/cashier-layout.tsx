@@ -24,11 +24,14 @@ import {
     PoweroffOutlined,
     WalletOutlined,
     PlusCircleOutlined,
+    PrinterOutlined,
     FullscreenOutlined,
     FullscreenExitOutlined,
 } from '@ant-design/icons';
 import PharmaLogo from '@/components/pharma-logo';
+import QzPrinterModal from '@/components/qz-printer-modal';
 import ShiftReadingSlip from '@/components/shift-reading-slip';
+import { getSavedPrinterName, getSavedPrintMode } from '@/lib/qz-printer';
 import type { User } from '@/types';
 import type { CashierShift } from '@/types/pharmacy';
 
@@ -74,7 +77,23 @@ export default function CashierLayout({
     const [isCashDropModalOpen, setIsCashDropModalOpen] = useState(false);
     const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
     const [isReadingModalOpen, setIsReadingModalOpen] = useState(false);
+    const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
+    const [savedPrinterLabel, setSavedPrinterLabel] = useState<string>(() =>
+        typeof window !== 'undefined' && getSavedPrintMode() === 'qz'
+            ? getSavedPrinterName()
+            : '',
+    );
     const [readingType, setReadingType] = useState<'X-Reading' | 'Z-Reading'>('X-Reading');
+
+    useEffect(() => {
+        const syncPrinter = () => {
+            setSavedPrinterLabel(
+                getSavedPrintMode() === 'qz' ? getSavedPrinterName() : '',
+            );
+        };
+        window.addEventListener('sampos:qz-settings-changed', syncPrinter);
+        return () => window.removeEventListener('sampos:qz-settings-changed', syncPrinter);
+    }, []);
 
     // Forms
     const [openShiftForm] = Form.useForm();
@@ -309,6 +328,35 @@ export default function CashierLayout({
 
                 {/* SHIFT & TIME STATUS */}
                 <div className="flex items-center gap-2 sm:gap-2.5">
+                    {/* QZ Thermal Printer Setup Button */}
+                    <Tooltip
+                        title={
+                            savedPrinterLabel
+                                ? `58mm Printer: ${savedPrinterLabel} (Click to configure)`
+                                : 'Configure 58mm Thermal Printer (QZ Tray)'
+                        }
+                    >
+                        <Button
+                            size="small"
+                            type="text"
+                            icon={
+                                <PrinterOutlined
+                                    className={
+                                        savedPrinterLabel
+                                            ? 'text-emerald-600 text-base'
+                                            : 'text-slate-600 text-base'
+                                    }
+                                />
+                            }
+                            onClick={() => setIsPrinterModalOpen(true)}
+                            className="relative text-slate-700 bg-slate-50 hover:bg-slate-100 h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200"
+                        >
+                            {savedPrinterLabel && (
+                                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            )}
+                        </Button>
+                    </Tooltip>
+
                     {/* Maximize Fullscreen Toggle Button */}
                     <Tooltip title={isFullscreen ? 'Exit Fullscreen' : 'Maximize POS Screen'}>
                         <Button
@@ -728,7 +776,7 @@ export default function CashierLayout({
                 open={isReadingModalOpen}
                 onCancel={() => setIsReadingModalOpen(false)}
                 footer={null}
-                width={400}
+                width={340}
                 destroyOnClose
             >
                 {shiftInfo && (
@@ -738,6 +786,11 @@ export default function CashierLayout({
                     />
                 )}
             </Modal>
+
+            <QzPrinterModal
+                open={isPrinterModalOpen}
+                onClose={() => setIsPrinterModalOpen(false)}
+            />
         </Layout>
     );
 }

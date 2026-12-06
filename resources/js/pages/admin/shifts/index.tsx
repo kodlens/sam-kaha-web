@@ -503,7 +503,7 @@ export default function ShiftAuditIndex({
                     setActiveSlipShift(null);
                 }}
                 footer={null}
-                width={420}
+                width={340}
                 destroyOnClose
             >
                 {activeSlipShift && (

@@ -42,6 +42,7 @@ import {
     LoadingOutlined,
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
+import { useBusinessSettings } from '@/hooks/use-business-settings';
 import type {
     CashierShift,
     Category,
@@ -77,6 +78,7 @@ export default function PosTerminal({
     discountTypes = [],
     heldCarts = [],
 }: PosProps) {
+    const { receiptTitle } = useBusinessSettings();
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<'all' | 'medicine' | 'grocery' | 'medical_supply'>('all');
     const [selectedSubCategory, setSelectedSubCategory] = useState<string>('all');
@@ -1665,18 +1667,18 @@ export default function PosTerminal({
             </Drawer>
 
             {/* ========================================================================= */}
-            {/* MODAL 4: PRINTABLE OFFICIAL POS THERMAL RECEIPT */}
+            {/* MODAL 4: PRINTABLE POS THERMAL SLIP */}
             {/* ========================================================================= */}
             <Modal
-                title="Official Sales Invoice / POS Receipt"
+                title={`${receiptTitle} / POS Slip`}
                 open={isReceiptModalOpen}
                 onCancel={() => {
                     setIsReceiptModalOpen(false);
                     setCompletedTransaction(null);
                 }}
                 footer={null}
-                width={400}
-                destroyOnClose
+                width={340}
+                destroyOnHidden
             >
                 {completedTransaction && (
                     <PosReceiptSlip

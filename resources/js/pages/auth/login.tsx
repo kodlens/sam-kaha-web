@@ -121,7 +121,7 @@ export default function Login() {
                         </div>
 
                         <div>
-                            <div className="flex items-center justify-between mb-1">
+                            {/* <div className="flex items-center justify-between mb-1">
                                 <label className="text-xs font-bold text-slate-700 block">
                                     Password
                                 </label>
@@ -131,7 +131,7 @@ export default function Login() {
                                 >
                                     Forgot Password?
                                 </Link>
-                            </div>
+                            </div> */}
                             <Input.Password
                                 size="large"
                                 prefix={<LockOutlined className="text-slate-400" />}

@@ -1,7 +1,25 @@
-import React from 'react';
-import { Button, Tag, Divider } from 'antd';
-import { PrinterOutlined, CheckCircleOutlined, WarningOutlined, CloseCircleOutlined } from '@ant-design/icons';
-import { APPLICATION_FOOTER_NAME, useBusinessSettings } from '@/hooks/use-business-settings';
+import React, { useRef, useState } from 'react';
+import { Button, Tooltip, message } from 'antd';
+import {
+    PrinterOutlined,
+    SettingOutlined,
+    CheckCircleOutlined,
+    WarningOutlined,
+    CloseCircleOutlined,
+} from '@ant-design/icons';
+import QzPrinterModal from '@/components/qz-printer-modal';
+import ThermalPrintStyles from '@/components/thermal-print-styles';
+import {
+    APPLICATION_FOOTER_NAME,
+    useBusinessSettings,
+} from '@/hooks/use-business-settings';
+import { buildShiftReadingEscPos } from '@/lib/escpos-58mm';
+import {
+    QzPrintError,
+    getSavedPrintMode,
+    printRawEscPos,
+} from '@/lib/qz-printer';
+import { printThermalElement } from '@/lib/thermal-print';
 import type { CashierShift } from '@/types/pharmacy';
 
 interface ShiftReadingSlipProps {
@@ -15,13 +33,67 @@ export default function ShiftReadingSlip({
     type = shift.status === 'open' ? 'X-Reading' : 'Z-Reading',
     onPrint,
 }: ShiftReadingSlipProps) {
-    const { businessName, businessTagline } = useBusinessSettings();
+    const slipRef = useRef<HTMLDivElement>(null);
+    const [isPrinting, setIsPrinting] = useState(false);
+    const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
+    const [pendingPrintAfterSelect, setPendingPrintAfterSelect] =
+        useState(false);
+
+    const { businessName, businessTagline, businessAddress, tinNumber } =
+        useBusinessSettings();
+
+    const executeBrowserPrint = () => {
+        printThermalElement(slipRef.current, `${type} #${shift.id}`);
+    };
+
+    const executeQzPrint = async (explicitPrinter?: string) => {
+        setIsPrinting(true);
+        try {
+            const payload = buildShiftReadingEscPos(shift, type, {
+                businessName,
+                businessTagline,
+                businessAddress,
+                tinNumber,
+            });
+            const usedPrinter = await printRawEscPos(
+                payload,
+                explicitPrinter,
+                `${type} #${shift.id}`,
+            );
+            message.success(`Sent to ${usedPrinter}`);
+        } catch (err: unknown) {
+            if (err instanceof QzPrintError) {
+                if (err.code === 'NO_PRINTER_SELECTED') {
+                    setPendingPrintAfterSelect(true);
+                    setIsPrinterModalOpen(true);
+                    return;
+                }
+                if (err.code === 'QZ_NOT_RUNNING') {
+                    message.warning(
+                        'QZ Tray is not detected. Start QZ Tray or use Browser Print.',
+                    );
+                    setPendingPrintAfterSelect(true);
+                    setIsPrinterModalOpen(true);
+                    return;
+                }
+            }
+            message.error(
+                err instanceof Error ? err.message : 'QZ Tray print failed.',
+            );
+        } finally {
+            setIsPrinting(false);
+        }
+    };
 
     const handlePrint = () => {
         if (onPrint) {
             onPrint();
+            return;
+        }
+        if (getSavedPrintMode() === 'qz') {
+            void executeQzPrint();
         } else {
-            window.print();
+            executeBrowserPrint();
         }
     };
 
@@ -30,160 +102,287 @@ export default function ShiftReadingSlip({
     const nonCashSales = Number(shift.non_cash_sales_total || 0);
     const grossSales = cashSales + nonCashSales;
     const cashDrops = Number(shift.cash_drops_total || 0);
-    const expectedCash = Number(shift.expected_cash ?? (openingFloat + cashSales - cashDrops));
-    const closingCash = shift.closing_cash !== null && shift.closing_cash !== undefined ? Number(shift.closing_cash) : null;
-    const cashDiff = shift.cash_difference !== null && shift.cash_difference !== undefined ? Number(shift.cash_difference) : null;
+    const expectedCash = Number(
+        shift.expected_cash ?? openingFloat + cashSales - cashDrops,
+    );
+    const closingCash =
+        shift.closing_cash !== null && shift.closing_cash !== undefined
+            ? Number(shift.closing_cash)
+            : null;
+    const cashDiff =
+        shift.cash_difference !== null && shift.cash_difference !== undefined
+            ? Number(shift.cash_difference)
+            : null;
 
-    const diffStatus = cashDiff === null
-        ? 'in_progress'
-        : Math.abs(cashDiff) < 0.01
-        ? 'balanced'
-        : cashDiff > 0
-        ? 'overage'
-        : 'shortage';
+    const diffStatus =
+        cashDiff === null
+            ? 'in_progress'
+            : Math.abs(cashDiff) < 0.01
+              ? 'balanced'
+              : cashDiff > 0
+                ? 'overage'
+                : 'shortage';
 
     return (
-        <div className="flex flex-col items-center">
+        <div className="thermal-slip-wrapper flex flex-col items-center">
+            <ThermalPrintStyles />
+
             {/* Action Bar */}
-            <div className="w-full flex justify-end mb-3 no-print">
+            <div className="no-print mb-2.5 flex w-full items-center justify-end gap-1.5">
+                <Tooltip title="QZ Tray / 58mm Printer Settings">
+                    <Button
+                        icon={<SettingOutlined />}
+                        onClick={() => {
+                            setPendingPrintAfterSelect(false);
+                            setIsPrinterModalOpen(true);
+                        }}
+                    />
+                </Tooltip>
                 <Button
                     type="primary"
                     icon={<PrinterOutlined />}
+                    loading={isPrinting}
                     onClick={handlePrint}
-                    className="bg-emerald-600 hover:bg-emerald-500 font-semibold"
+                    className="bg-emerald-600 font-semibold hover:bg-emerald-500"
                 >
-                    Print Thermal Slip (80mm)
+                    Print Thermal Slip (58mm)
                 </Button>
             </div>
 
-            {/* Thermal Receipt Paper Container */}
+            <QzPrinterModal
+                open={isPrinterModalOpen}
+                onClose={() => {
+                    setIsPrinterModalOpen(false);
+                    setPendingPrintAfterSelect(false);
+                }}
+                onSelectAndPrint={
+                    pendingPrintAfterSelect
+                        ? (printer) => void executeQzPrint(printer)
+                        : undefined
+                }
+                onFallbackBrowserPrint={executeBrowserPrint}
+            />
+
+            {/* 58mm Borderless Thermal Shift Reading Slip Container */}
             <div
+                ref={slipRef}
                 id="printable-shift-slip"
-                className="w-full max-w-[340px] bg-white text-slate-900 font-mono text-xs p-5 shadow-md border border-slate-200 rounded-lg selection:bg-emerald-100"
+                className="w-full max-w-[58mm] bg-white px-1.5 py-1 font-mono text-[9.5px] leading-[1.15] text-slate-950 selection:bg-emerald-100"
             >
                 {/* Header */}
-                <div className="text-center pb-3 border-b border-dashed border-slate-400">
-                    <p className="font-bold text-base tracking-wide m-0 uppercase">{businessName}</p>
+                <div className="border-b border-dashed border-slate-400 pb-1 text-center">
+                    <p className="m-0 text-[11px] leading-tight font-bold tracking-tight break-words uppercase">
+                        {businessName}
+                    </p>
                     {businessTagline && (
-                        <p className="text-[11px] text-slate-600 m-0">{businessTagline}</p>
+                        <p className="m-0 text-[8.5px] leading-tight break-words text-slate-700">
+                            {businessTagline}
+                        </p>
                     )}
-                    <p className="text-[10px] text-slate-500 m-0">TIN: 000-123-456-00000 VAT</p>
-                    <p className="text-[10px] text-slate-500 m-0">Metro Manila, Philippines</p>
-                    <div className="my-2 py-0.5 px-2 bg-slate-900 text-white font-bold text-xs inline-block rounded">
+                    {tinNumber && (
+                        <p className="m-0 text-[8.5px] leading-tight break-words text-slate-600">
+                            TIN: {tinNumber}
+                        </p>
+                    )}
+                    {businessAddress && (
+                        <p className="m-0 text-[8.5px] leading-tight break-words text-slate-600">
+                            {businessAddress}
+                        </p>
+                    )}
+                    <p className="m-0 mt-0.5 text-[10px] leading-tight font-bold text-slate-950 uppercase">
                         OFFICIAL {type.toUpperCase()}
-                    </div>
-                    <p className="text-[10px] text-slate-500 m-0">
-                        {type === 'Z-Reading' ? 'FINAL SHIFT SUMMARY REPORT' : 'INTERIM SHIFT READING'}
+                    </p>
+                    <p className="m-0 text-[8.5px] leading-tight text-slate-600">
+                        {type === 'Z-Reading'
+                            ? 'FINAL SHIFT SUMMARY REPORT'
+                            : 'INTERIM SHIFT READING'}
                     </p>
                 </div>
 
                 {/* Shift Metadata */}
-                <div className="py-2.5 border-b border-dashed border-slate-300 space-y-1 text-[11px]">
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Shift Number:</span>
-                        <span className="font-bold">#{shift.id}</span>
+                <div className="border-b border-dashed border-slate-400 py-1 text-[9px] leading-[1.2]">
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">
+                            Shift No:
+                        </span>
+                        <span className="text-right font-bold">
+                            #{shift.id}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Terminal ID:</span>
-                        <span className="font-bold">{shift.device_terminal_id || 'TERM-01'}</span>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">
+                            Terminal:
+                        </span>
+                        <span className="text-right font-bold">
+                            {shift.device_terminal_id || 'TERM-01'}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Cashier:</span>
-                        <span className="font-bold">{shift.cashier?.name || 'Cashier'}</span>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">
+                            Cashier:
+                        </span>
+                        <span className="truncate text-right font-bold">
+                            {shift.cashier?.name || 'Cashier'}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Shift Status:</span>
-                        <span className={`font-bold uppercase ${shift.status === 'open' ? 'text-emerald-700' : 'text-blue-700'}`}>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">Status:</span>
+                        <span
+                            className={`text-right font-bold uppercase ${shift.status === 'open' ? 'text-emerald-700' : 'text-blue-700'}`}
+                        >
                             {shift.status}
                         </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span className="text-slate-500">Opened At:</span>
-                        <span>{new Date(shift.opened_at).toLocaleString()}</span>
+                    <div className="flex justify-between gap-1">
+                        <span className="shrink-0 text-slate-600">Opened:</span>
+                        <span className="text-right">
+                            {new Date(shift.opened_at).toLocaleString('en-US', {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                            })}
+                        </span>
                     </div>
                     {shift.closed_at && (
-                        <div className="flex justify-between">
-                            <span className="text-slate-500">Closed At:</span>
-                            <span>{new Date(shift.closed_at).toLocaleString()}</span>
+                        <div className="flex justify-between gap-1">
+                            <span className="shrink-0 text-slate-600">
+                                Closed:
+                            </span>
+                            <span className="text-right">
+                                {new Date(shift.closed_at).toLocaleString(
+                                    'en-US',
+                                    {
+                                        dateStyle: 'short',
+                                        timeStyle: 'short',
+                                    },
+                                )}
+                            </span>
                         </div>
                     )}
                 </div>
 
                 {/* Sales Breakdown */}
-                <div className="py-2.5 border-b border-dashed border-slate-300 space-y-1.5 text-[11px]">
-                    <p className="font-bold uppercase text-[10px] text-slate-400 tracking-wider m-0">Sales Activity</p>
-                    <div className="flex justify-between">
+                <div className="border-b border-dashed border-slate-400 py-1 text-[9px] leading-[1.2]">
+                    <p className="m-0 text-[8.5px] font-bold tracking-wide text-slate-600 uppercase">
+                        Sales Activity
+                    </p>
+                    <div className="flex justify-between gap-1">
                         <span>(+) Cash Sales:</span>
-                        <span className="font-bold">₱{cashSales.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                        <span className="shrink-0 font-bold">
+                            ₱
+                            {cashSales.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
-                        <span>(+) Non-Cash (GCash/Card):</span>
-                        <span className="font-bold">₱{nonCashSales.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                    <div className="flex justify-between gap-1">
+                        <span>(+) Non-Cash:</span>
+                        <span className="shrink-0 font-bold">
+                            ₱
+                            {nonCashSales.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
-                    <div className="flex justify-between pt-1 border-t border-dotted border-slate-300 font-bold">
-                        <span>Total Gross Sales:</span>
-                        <span>₱{grossSales.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                    <div className="mt-0.5 flex justify-between gap-1 border-t border-dotted border-slate-400 pt-0.5 text-[9.5px] font-bold">
+                        <span>Gross Sales:</span>
+                        <span className="shrink-0">
+                            ₱
+                            {grossSales.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
                 </div>
 
                 {/* Cash Drawer Flow */}
-                <div className="py-2.5 border-b border-dashed border-slate-300 space-y-1.5 text-[11px]">
-                    <p className="font-bold uppercase text-[10px] text-slate-400 tracking-wider m-0">Cash Drawer Reconciliation</p>
-                    <div className="flex justify-between">
+                <div className="border-b border-dashed border-slate-400 py-1 text-[9px] leading-[1.2]">
+                    <p className="m-0 text-[8.5px] font-bold tracking-wide text-slate-600 uppercase">
+                        Drawer Reconciliation
+                    </p>
+                    <div className="flex justify-between gap-1">
                         <span>(+) Opening Float:</span>
-                        <span className="font-semibold">₱{openingFloat.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                        <span className="shrink-0 font-semibold">
+                            ₱
+                            {openingFloat.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex justify-between gap-1">
                         <span>(+) Cash Collected:</span>
-                        <span className="font-semibold">₱{cashSales.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                        <span className="shrink-0 font-semibold">
+                            ₱
+                            {cashSales.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
-                    <div className="flex justify-between text-red-600">
-                        <span>(-) Cash Drops / Payouts:</span>
-                        <span className="font-semibold">-₱{cashDrops.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                    <div className="flex justify-between gap-1 text-red-600">
+                        <span>(-) Cash Drops:</span>
+                        <span className="shrink-0 font-semibold">
+                            -₱
+                            {cashDrops.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
-                    <div className="flex justify-between pt-1 border-t border-dotted border-slate-300 font-bold bg-slate-50 p-1 rounded">
-                        <span>Expected Drawer Cash:</span>
-                        <span>₱{expectedCash.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                    <div className="mt-0.5 flex justify-between gap-1 border-t border-dotted border-slate-400 pt-0.5 text-[9.5px] font-bold">
+                        <span>Expected Cash:</span>
+                        <span className="shrink-0">
+                            ₱
+                            {expectedCash.toLocaleString('en-PH', {
+                                minimumFractionDigits: 2,
+                            })}
+                        </span>
                     </div>
                     {closingCash !== null && (
-                        <div className="flex justify-between font-bold bg-slate-100 p-1 rounded">
-                            <span>Counted Cash (Physical):</span>
-                            <span>₱{closingCash.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                        <div className="flex justify-between gap-1 text-[9.5px] font-bold">
+                            <span>Counted Cash:</span>
+                            <span className="shrink-0">
+                                ₱
+                                {closingCash.toLocaleString('en-PH', {
+                                    minimumFractionDigits: 2,
+                                })}
+                            </span>
                         </div>
                     )}
                 </div>
 
                 {/* Discrepancy Status */}
                 {closingCash !== null && cashDiff !== null && (
-                    <div className="py-2.5 border-b border-dashed border-slate-300 text-center">
-                        <div className="flex justify-between items-center text-xs font-bold mb-1">
-                            <span>Variance (Over / Short):</span>
+                    <div className="border-b border-dashed border-slate-400 py-1 text-center leading-tight">
+                        <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold">
+                            <span>Variance:</span>
                             <span
-                                className={`text-sm ${
+                                className={`shrink-0 text-[10.5px] ${
                                     diffStatus === 'balanced'
                                         ? 'text-emerald-700'
                                         : diffStatus === 'overage'
-                                        ? 'text-amber-700'
-                                        : 'text-red-700'
+                                          ? 'text-amber-700'
+                                          : 'text-red-700'
                                 }`}
                             >
-                                {cashDiff > 0 ? `+₱${cashDiff.toFixed(2)}` : `₱${cashDiff.toFixed(2)}`}
+                                {cashDiff > 0
+                                    ? `+₱${cashDiff.toFixed(2)}`
+                                    : `₱${cashDiff.toFixed(2)}`}
                             </span>
                         </div>
-                        <div className="text-[11px]">
+                        <div className="text-[8.5px]">
                             {diffStatus === 'balanced' && (
-                                <span className="text-emerald-700 font-bold flex items-center justify-center gap-1">
-                                    <CheckCircleOutlined /> DRAWER PERFECTLY BALANCED
+                                <span className="flex items-center justify-center gap-1 font-bold text-emerald-700">
+                                    <CheckCircleOutlined /> DRAWER BALANCED
                                 </span>
                             )}
                             {diffStatus === 'overage' && (
-                                <span className="text-amber-700 font-bold flex items-center justify-center gap-1">
-                                    <WarningOutlined /> CASH OVERAGE (+₱{cashDiff.toFixed(2)})
+                                <span className="flex items-center justify-center gap-1 font-bold text-amber-700">
+                                    <WarningOutlined /> OVERAGE (+₱
+                                    {cashDiff.toFixed(2)})
                                 </span>
                             )}
                             {diffStatus === 'shortage' && (
-                                <span className="text-red-700 font-bold flex items-center justify-center gap-1">
-                                    <CloseCircleOutlined /> CASH SHORTAGE (-₱{Math.abs(cashDiff).toFixed(2)})
+                                <span className="flex items-center justify-center gap-1 font-bold text-red-700">
+                                    <CloseCircleOutlined /> SHORTAGE (-₱
+                                    {Math.abs(cashDiff).toFixed(2)})
                                 </span>
                             )}
                         </div>
@@ -191,55 +390,84 @@ export default function ShiftReadingSlip({
                 )}
 
                 {/* Denomination Breakdown (if provided) */}
-                {shift.denomination_breakdown && Object.keys(shift.denomination_breakdown).length > 0 && (
-                    <div className="py-2.5 border-b border-dashed border-slate-300 text-[10px] space-y-1">
-                        <p className="font-bold uppercase text-slate-400 m-0">Counted Denominations:</p>
-                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-600">
-                            {Object.entries(shift.denomination_breakdown).map(([denom, count]) => {
-                                if (Number(count) <= 0) return null;
-                                return (
-                                    <div key={denom} className="flex justify-between">
-                                        <span>₱{denom}:</span>
-                                        <span className="font-bold">{count} {denom === 'coins' ? 'PHP' : 'pcs'}</span>
-                                    </div>
-                                );
-                            })}
+                {shift.denomination_breakdown &&
+                    Object.keys(shift.denomination_breakdown).length > 0 && (
+                        <div className="border-b border-dashed border-slate-400 py-1 text-[8.5px] leading-[1.2]">
+                            <p className="m-0 font-bold text-slate-600 uppercase">
+                                Counted Denominations:
+                            </p>
+                            <div className="grid grid-cols-2 gap-x-2 gap-y-0 text-slate-700">
+                                {Object.entries(
+                                    shift.denomination_breakdown,
+                                ).map(([denom, count]) => {
+                                    if (Number(count) <= 0) return null;
+                                    return (
+                                        <div
+                                            key={denom}
+                                            className="flex justify-between gap-1"
+                                        >
+                                            <span>₱{denom}:</span>
+                                            <span className="font-bold">
+                                                {count}{' '}
+                                                {denom === 'coins'
+                                                    ? 'PHP'
+                                                    : 'pcs'}
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
-                    </div>
-                )}
+                    )}
 
                 {/* Cash Drops Detail (if any) */}
                 {shift.cash_drops && shift.cash_drops.length > 0 && (
-                    <div className="py-2.5 border-b border-dashed border-slate-300 text-[10px] space-y-1">
-                        <p className="font-bold uppercase text-slate-400 m-0">Shift Drops / Disbursements:</p>
+                    <div className="border-b border-dashed border-slate-400 py-1 text-[8.5px] leading-[1.2]">
+                        <p className="m-0 font-bold text-slate-600 uppercase">
+                            Drops / Disbursements:
+                        </p>
                         {shift.cash_drops.map((drop) => (
-                            <div key={drop.id} className="border-b border-dotted border-slate-200 pb-1">
-                                <div className="flex justify-between font-bold">
-                                    <span className="capitalize">{drop.type.replace(/_/g, ' ')}</span>
-                                    <span>₱{Number(drop.amount).toFixed(2)}</span>
+                            <div
+                                key={drop.id}
+                                className="border-b border-dotted border-slate-300 py-0.5"
+                            >
+                                <div className="flex justify-between gap-1 font-bold">
+                                    <span className="truncate capitalize">
+                                        {drop.type.replace(/_/g, ' ')}
+                                    </span>
+                                    <span className="shrink-0">
+                                        ₱{Number(drop.amount).toFixed(2)}
+                                    </span>
                                 </div>
-                                <p className="text-slate-500 m-0 italic truncate">{drop.reason}</p>
+                                <p className="m-0 break-words text-slate-600 italic">
+                                    {drop.reason}
+                                </p>
                             </div>
                         ))}
                     </div>
                 )}
 
                 {/* Signatures */}
-                <div className="pt-6 pb-2 text-[10px] space-y-6">
+                <div className="space-y-4 pt-3.5 pb-1 text-[8.5px] leading-tight">
                     <div>
-                        <div className="border-b border-slate-400 w-3/4 mx-auto" />
-                        <p className="text-center text-slate-500 mt-1 m-0">Cashier Signature</p>
+                        <div className="mx-auto w-4/5 border-b border-slate-500" />
+                        <p className="m-0 mt-0.5 text-center text-slate-600">
+                            Cashier Signature
+                        </p>
                     </div>
                     <div>
-                        <div className="border-b border-slate-400 w-3/4 mx-auto" />
-                        <p className="text-center text-slate-500 mt-1 m-0">Pharmacist / Supervisor Signature</p>
+                        <div className="mx-auto w-4/5 border-b border-slate-500" />
+                        <p className="m-0 mt-0.5 text-center text-slate-600">
+                            Pharmacist / Supervisor
+                        </p>
                     </div>
                 </div>
 
                 {/* Footer Notice */}
-                <div className="text-center pt-3 text-[9px] text-slate-400 border-t border-dashed border-slate-300">
-                    <p className="m-0">System Generated Report • {APPLICATION_FOOTER_NAME}</p>
-                    <p className="m-0">Retain this slip for BIR audit reconciliation.</p>
+                <div className="border-t border-dashed border-slate-400 pt-1 text-center text-[8px] leading-tight text-slate-600">
+                    <p className="m-0">
+                        System Generated • {APPLICATION_FOOTER_NAME}
+                    </p>
                 </div>
             </div>
         </div>
