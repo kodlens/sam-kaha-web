@@ -510,6 +510,10 @@ export default function ShiftAuditIndex({
                     <ShiftReadingSlip
                         shift={activeSlipShift}
                         type={activeSlipShift.status === 'open' ? 'X-Reading' : 'Z-Reading'}
+                        onPrinted={() => {
+                            setIsSlipModalOpen(false);
+                            setActiveSlipShift(null);
+                        }}
                     />
                 )}
             </Modal>

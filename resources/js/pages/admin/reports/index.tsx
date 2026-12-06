@@ -1260,7 +1260,10 @@ export default function AdminReportsIndex({
                 destroyOnHidden
             >
                 {selectedReceiptTx && (
-                    <PosReceiptSlip transaction={selectedReceiptTx} />
+                    <PosReceiptSlip
+                        transaction={selectedReceiptTx}
+                        onPrinted={() => setSelectedReceiptTx(null)}
+                    />
                 )}
             </Modal>
         </AdminLayout>

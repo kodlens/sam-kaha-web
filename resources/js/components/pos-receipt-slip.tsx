@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Tooltip, message } from 'antd';
 import { PrinterOutlined, SettingOutlined } from '@ant-design/icons';
 import QzPrinterModal from '@/components/qz-printer-modal';
@@ -19,13 +19,18 @@ import type { Transaction } from '@/types/pharmacy';
 interface PosReceiptSlipProps {
     transaction: Transaction;
     onPrint?: () => void;
+    onPrinted?: () => void;
+    autoFocusPrint?: boolean;
 }
 
 export default function PosReceiptSlip({
     transaction,
     onPrint,
+    onPrinted,
+    autoFocusPrint = true,
 }: PosReceiptSlipProps) {
     const receiptRef = useRef<HTMLDivElement>(null);
+    const printButtonRef = useRef<HTMLButtonElement>(null);
     const [isPrinting, setIsPrinting] = useState(false);
     const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
     const [pendingPrintAfterSelect, setPendingPrintAfterSelect] =
@@ -42,59 +47,81 @@ export default function PosReceiptSlip({
         showBirTaxBreakdown,
     } = useBusinessSettings();
 
-    const executeBrowserPrint = () => {
+    const executeBrowserPrint = useCallback(() => {
         printThermalElement(
             receiptRef.current,
             `${receiptTitle} ${transaction.invoice_number}`,
         );
-    };
+        window.setTimeout(() => {
+            onPrinted?.();
+        }, 120);
+    }, [onPrinted, receiptTitle, transaction.invoice_number]);
 
-    const executeQzPrint = async (explicitPrinter?: string) => {
-        setIsPrinting(true);
-        try {
-            const payload = buildSalesOrderEscPos(transaction, {
-                businessName,
-                businessTagline,
-                businessAddress,
-                fdaLtoNumber,
-                tinNumber,
-                receiptTitle,
-                receiptFooterNote,
-                showBirTaxBreakdown,
-            });
-            const usedPrinter = await printRawEscPos(
-                payload,
-                explicitPrinter,
-                `${receiptTitle} ${transaction.invoice_number}`,
-            );
-            message.success(`Sent to ${usedPrinter}`);
-        } catch (err: unknown) {
-            if (err instanceof QzPrintError) {
-                if (err.code === 'NO_PRINTER_SELECTED') {
-                    setPendingPrintAfterSelect(true);
-                    setIsPrinterModalOpen(true);
-                    return;
+    const executeQzPrint = useCallback(
+        async (explicitPrinter?: string) => {
+            setIsPrinting(true);
+            try {
+                const payload = buildSalesOrderEscPos(transaction, {
+                    businessName,
+                    businessTagline,
+                    businessAddress,
+                    fdaLtoNumber,
+                    tinNumber,
+                    receiptTitle,
+                    receiptFooterNote,
+                    showBirTaxBreakdown,
+                });
+                const usedPrinter = await printRawEscPos(
+                    payload,
+                    explicitPrinter,
+                    `${receiptTitle} ${transaction.invoice_number}`,
+                );
+                message.success(`Sent to ${usedPrinter}`);
+                onPrinted?.();
+            } catch (err: unknown) {
+                if (err instanceof QzPrintError) {
+                    if (err.code === 'NO_PRINTER_SELECTED') {
+                        setPendingPrintAfterSelect(true);
+                        setIsPrinterModalOpen(true);
+                        return;
+                    }
+                    if (err.code === 'QZ_NOT_RUNNING') {
+                        message.warning(
+                            'QZ Tray is not detected. Start QZ Tray or use Browser Print.',
+                        );
+                        setPendingPrintAfterSelect(true);
+                        setIsPrinterModalOpen(true);
+                        return;
+                    }
                 }
-                if (err.code === 'QZ_NOT_RUNNING') {
-                    message.warning(
-                        'QZ Tray is not detected. Start QZ Tray or use Browser Print.',
-                    );
-                    setPendingPrintAfterSelect(true);
-                    setIsPrinterModalOpen(true);
-                    return;
-                }
+                message.error(
+                    err instanceof Error
+                        ? err.message
+                        : 'QZ Tray print failed.',
+                );
+            } finally {
+                setIsPrinting(false);
             }
-            message.error(
-                err instanceof Error ? err.message : 'QZ Tray print failed.',
-            );
-        } finally {
-            setIsPrinting(false);
-        }
-    };
+        },
+        [
+            businessAddress,
+            businessName,
+            businessTagline,
+            fdaLtoNumber,
+            onPrinted,
+            receiptFooterNote,
+            receiptTitle,
+            showBirTaxBreakdown,
+            tinNumber,
+            transaction,
+        ],
+    );
 
-    const handlePrint = () => {
+    const handlePrint = useCallback(() => {
+        if (isPrinting) return;
         if (onPrint) {
             onPrint();
+            onPrinted?.();
             return;
         }
         if (getSavedPrintMode() === 'qz') {
@@ -102,7 +129,98 @@ export default function PosReceiptSlip({
         } else {
             executeBrowserPrint();
         }
-    };
+    }, [executeBrowserPrint, executeQzPrint, isPrinting, onPrint, onPrinted]);
+
+    useEffect(() => {
+        if (!autoFocusPrint || isPrinterModalOpen) return;
+
+        const t1 = window.setTimeout(() => {
+            printButtonRef.current?.focus({ preventScroll: true });
+        }, 50);
+        const t2 = window.setTimeout(() => {
+            printButtonRef.current?.focus({ preventScroll: true });
+        }, 220);
+
+        return () => {
+            window.clearTimeout(t1);
+            window.clearTimeout(t2);
+        };
+    }, [autoFocusPrint, isPrinterModalOpen]);
+
+    useEffect(() => {
+        if (!autoFocusPrint || isPrinterModalOpen) return;
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Enter' || e.repeat || isPrinting) return;
+
+            const active = document.activeElement as HTMLElement | null;
+            if (active) {
+                const tag = active.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                    return;
+                }
+                if (
+                    (tag === 'BUTTON' ||
+                        active.getAttribute('role') === 'button') &&
+                    active !== printButtonRef.current
+                ) {
+                    return;
+                }
+            }
+
+            e.preventDefault();
+            e.stopPropagation();
+            handlePrint();
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [autoFocusPrint, handlePrint, isPrinterModalOpen, isPrinting]);
+
+    useEffect(() => {
+        if (!autoFocusPrint || isPrinterModalOpen) return;
+
+        const t1 = window.setTimeout(() => {
+            printButtonRef.current?.focus({ preventScroll: true });
+        }, 50);
+        const t2 = window.setTimeout(() => {
+            printButtonRef.current?.focus({ preventScroll: true });
+        }, 220);
+
+        return () => {
+            window.clearTimeout(t1);
+            window.clearTimeout(t2);
+        };
+    }, [autoFocusPrint, isPrinterModalOpen]);
+
+    useEffect(() => {
+        if (!autoFocusPrint || isPrinterModalOpen) return;
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Enter' || e.repeat || isPrinting) return;
+
+            const active = document.activeElement as HTMLElement | null;
+            if (active) {
+                const tag = active.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                    return;
+                }
+                if (
+                    (tag === 'BUTTON' || active.getAttribute('role') === 'button') &&
+                    active !== printButtonRef.current
+                ) {
+                    return;
+                }
+            }
+
+            e.preventDefault();
+            e.stopPropagation();
+            handlePrint();
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [autoFocusPrint, handlePrint, isPrinterModalOpen, isPrinting]);
 
     const subtotal = Number(transaction.subtotal || 0);
     const vatableSales = Number(transaction.vatable_sales || 0);
@@ -132,6 +250,7 @@ export default function PosReceiptSlip({
                     />
                 </Tooltip>
                 <Button
+                    ref={printButtonRef}
                     type="primary"
                     icon={<PrinterOutlined />}
                     loading={isPrinting}

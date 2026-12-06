@@ -1,4 +1,5 @@
 import qz from 'qz-tray';
+import { buildCsrfHeaders } from '@/lib/csrf';
 
 export type PrintMode = 'qz' | 'browser';
 
@@ -12,12 +13,6 @@ const THERMAL_PRINTER_HINT =
 
 let securityConfigured = false;
 let connectingPromise: Promise<boolean> | null = null;
-
-function getCsrfToken(): string {
-    if (typeof document === 'undefined') return '';
-    const meta = document.querySelector('meta[name="csrf-token"]');
-    return meta?.getAttribute('content') || '';
-}
 
 function ensureQzSecurity(): void {
     if (securityConfigured || typeof window === 'undefined') return;
@@ -49,8 +44,8 @@ function ensureQzSecurity(): void {
             headers: {
                 'Content-Type': 'application/json',
                 Accept: 'text/plain',
-                'X-CSRF-TOKEN': getCsrfToken(),
                 'X-Requested-With': 'XMLHttpRequest',
+                ...buildCsrfHeaders(),
             },
             body: JSON.stringify({ toSign }),
         })

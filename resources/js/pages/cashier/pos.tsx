@@ -43,6 +43,7 @@ import {
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
+import { buildCsrfHeaders } from '@/lib/csrf';
 import type {
     CashierShift,
     Category,
@@ -544,16 +545,14 @@ export default function PosTerminal({
         };
 
         try {
-            const csrfMeta = document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement;
-            const csrfToken = csrfMeta?.content;
-
             const response = await fetch('/cashier/pos/checkout', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
+                    Accept: 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': csrfToken || '',
+                    ...buildCsrfHeaders(),
                 },
                 body: JSON.stringify(payload),
             });
@@ -615,16 +614,14 @@ export default function PosTerminal({
         setRecallingCartId(held.id);
 
         try {
-            const csrfMeta = document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement;
-            const csrfToken = csrfMeta?.content || '';
-
             const response = await fetch(`/cashier/pos/held-cart/${held.id}/recall`, {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
                     Accept: 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': csrfToken,
+                    ...buildCsrfHeaders(),
                 },
             });
 
@@ -1683,6 +1680,13 @@ export default function PosTerminal({
                 {completedTransaction && (
                     <PosReceiptSlip
                         transaction={completedTransaction}
+                        onPrinted={() => {
+                            setIsReceiptModalOpen(false);
+                            setCompletedTransaction(null);
+                            window.setTimeout(() => {
+                                searchInputRef.current?.focus();
+                            }, 80);
+                        }}
                     />
                 )}
             </Modal>

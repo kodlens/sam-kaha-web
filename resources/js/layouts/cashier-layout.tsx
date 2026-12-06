@@ -783,6 +783,7 @@ export default function CashierLayout({
                     <ShiftReadingSlip
                         shift={shiftInfo}
                         type={readingType}
+                        onPrinted={() => setIsReadingModalOpen(false)}
                     />
                 )}
             </Modal>
