@@ -28,8 +28,12 @@ import {
     FullscreenOutlined,
     FullscreenExitOutlined,
     KeyOutlined,
+    HistoryOutlined,
+    UserOutlined,
 } from '@ant-design/icons';
+import CashierTransactionHistory from '@/components/cashier-transaction-history';
 import ChangePasswordModal from '@/components/change-password-modal';
+import ProfileModal from '@/components/profile-modal';
 import PharmaLogo from '@/components/pharma-logo';
 import QzPrinterModal from '@/components/qz-printer-modal';
 import ShiftReadingSlip from '@/components/shift-reading-slip';
@@ -75,12 +79,14 @@ export default function CashierLayout({
     };
 
     // Modal states
+    const [isHistoryOpen, setIsHistoryOpen] = useState(false);
     const [isOpenShiftModalOpen, setIsOpenShiftModalOpen] = useState(false);
     const [isCashDropModalOpen, setIsCashDropModalOpen] = useState(false);
     const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
     const [isReadingModalOpen, setIsReadingModalOpen] = useState(false);
     const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
     const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+    const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
     const [savedPrinterLabel, setSavedPrinterLabel] = useState<string>(() =>
         typeof window !== 'undefined' ? getActiveQzTargetLabel() : '',
     );
@@ -270,6 +276,12 @@ export default function CashierLayout({
               ]
             : []),
         {
+            key: 'my-profile',
+            icon: <UserOutlined className="text-emerald-600" />,
+            label: <span className="font-medium text-slate-700">My Profile</span>,
+            onClick: () => setIsProfileModalOpen(true),
+        },
+        {
             key: 'change-password',
             icon: <KeyOutlined className="text-emerald-600" />,
             label: <span className="font-medium text-slate-700">Change Password</span>,
@@ -334,6 +346,19 @@ export default function CashierLayout({
 
                 {/* SHIFT & TIME STATUS */}
                 <div className="flex items-center gap-2 sm:gap-2.5">
+                    {/* Transaction History */}
+                    <Tooltip title="My Transaction History">
+                        <Button
+                            size="small"
+                            type="text"
+                            icon={<HistoryOutlined className="text-emerald-600 text-base" />}
+                            onClick={() => setIsHistoryOpen(true)}
+                            className="text-slate-700 bg-slate-50 hover:bg-slate-100 h-8 px-2 flex items-center justify-center gap-1 rounded-lg border border-slate-200 font-semibold text-xs"
+                        >
+                            <span className="hidden lg:inline">History</span>
+                        </Button>
+                    </Tooltip>
+
                     {/* QZ Thermal Printer Setup Button */}
                     <Tooltip
                         title={
@@ -438,6 +463,12 @@ export default function CashierLayout({
             <Content className="flex-1 min-h-0 overflow-hidden flex flex-col p-2.5 sm:p-3 bg-slate-100">
                 {children}
             </Content>
+
+            {/* Transaction History Drawer */}
+            <CashierTransactionHistory
+                open={isHistoryOpen}
+                onClose={() => setIsHistoryOpen(false)}
+            />
 
             {/* ========================================================================= */}
             {/* MODAL 1: OPEN SHIFT & STARTING FLOAT */}
@@ -802,6 +833,12 @@ export default function CashierLayout({
             <ChangePasswordModal
                 open={isPasswordModalOpen}
                 onClose={() => setIsPasswordModalOpen(false)}
+            />
+
+            <ProfileModal
+                open={isProfileModalOpen}
+                onClose={() => setIsProfileModalOpen(false)}
+                user={user}
             />
         </Layout>
     );

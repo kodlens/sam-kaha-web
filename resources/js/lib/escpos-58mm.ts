@@ -162,8 +162,10 @@ export function buildSalesOrderEscPos(
     options?: {
         kickDrawer?: boolean;
         drawerPin?: CashDrawerPin;
+        hideDiscounts?: boolean;
     },
 ): string {
+    const showDiscounts = !options?.hideDiscounts;
     const subtotal = Number(transaction.subtotal || 0);
     const vatableSales = Number(transaction.vatable_sales || 0);
     const vatExemptSales = Number(transaction.vat_exempt_sales || 0);
@@ -276,7 +278,7 @@ export function buildSalesOrderEscPos(
             boldRight: true,
         });
 
-        if (lineDisc > 0) {
+        if (showDiscounts && lineDisc > 0) {
             out += formatRow('  Less Item Disc:', `-${peso(lineDisc)}`);
         }
     }
@@ -284,16 +286,16 @@ export function buildSalesOrderEscPos(
     out += DASH_DIVIDER;
 
     // 5. Totals
-    if (hasDeductions) {
+    if (showDiscounts && hasDeductions) {
         out += formatRow('Gross Subtotal:', peso(subtotal));
     }
-    if (itemDiscountTotal > 0) {
+    if (showDiscounts && itemDiscountTotal > 0) {
         out += formatRow('Less Item Disc:', `-${peso(itemDiscountTotal)}`);
     }
     if (vatReliefAmount > 0) {
         out += formatRow('Less 12% VAT Ex:', `-${peso(vatReliefAmount)}`);
     }
-    if (orderDiscountTotal > 0) {
+    if (showDiscounts && orderDiscountTotal > 0) {
         const orderDiscLabel =
             vatReliefAmount > 0 || Boolean(transaction.customer_name)
                 ? 'Less SC/PWD Disc:'

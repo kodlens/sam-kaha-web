@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Tooltip, message } from 'antd';
+import { Button, Switch, Tooltip, message } from 'antd';
 import { PrinterOutlined, SettingOutlined } from '@ant-design/icons';
 import QzPrinterModal from '@/components/qz-printer-modal';
 import ThermalPrintStyles from '@/components/thermal-print-styles';
@@ -24,6 +24,8 @@ interface PosReceiptSlipProps {
     onPrinted?: () => void;
     autoFocusPrint?: boolean;
     kickDrawerOnPrint?: boolean;
+    /** Show a toggle that lets the user hide discount lines on the printed receipt. */
+    allowDiscountToggle?: boolean;
 }
 
 export default function PosReceiptSlip({
@@ -32,7 +34,9 @@ export default function PosReceiptSlip({
     onPrinted,
     autoFocusPrint = true,
     kickDrawerOnPrint = false,
+    allowDiscountToggle = false,
 }: PosReceiptSlipProps) {
+    const [showDiscounts, setShowDiscounts] = useState(true);
     const receiptRef = useRef<HTMLDivElement>(null);
     const printButtonRef = useRef<HTMLButtonElement>(null);
     const [isPrinting, setIsPrinting] = useState(false);
@@ -84,6 +88,7 @@ export default function PosReceiptSlip({
                     {
                         kickDrawer: shouldKick,
                         drawerPin: getSavedDrawerPin(),
+                        hideDiscounts: !showDiscounts,
                     },
                 );
                 const usedPrinter = await printRawEscPos(
@@ -128,6 +133,7 @@ export default function PosReceiptSlip({
             receiptFooterNote,
             receiptTitle,
             showBirTaxBreakdown,
+            showDiscounts,
             tinNumber,
             transaction,
         ],
@@ -259,10 +265,27 @@ export default function PosReceiptSlip({
     const changeAmount = Number(transaction.change_amount || 0);
 
     const hasDeductions = vatReliefAmount > 0 || discountAmount > 0;
+    const hasAnyDiscount = discountAmount > 0 || itemDiscountTotal > 0;
 
     return (
         <div className="thermal-slip-wrapper flex flex-col items-center">
             <ThermalPrintStyles />
+
+            {/* Discount visibility toggle (cashier only) */}
+            {allowDiscountToggle && hasAnyDiscount && (
+                <div className="no-print mb-2 flex w-full items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs">
+                    <span className="font-semibold text-slate-700">
+                        Show discount on receipt
+                    </span>
+                    <Switch
+                        size="small"
+                        checked={showDiscounts}
+                        onChange={setShowDiscounts}
+                        checkedChildren="Show"
+                        unCheckedChildren="Hide"
+                    />
+                </div>
+            )}
 
             {/* Action Bar */}
             <div className="no-print mb-2.5 flex w-full items-center justify-end gap-1.5">
@@ -465,7 +488,7 @@ export default function PosReceiptSlip({
                                             ₱{lineGross.toFixed(2)}
                                         </span>
                                     </div>
-                                    {lineDisc > 0 && (
+                                    {showDiscounts && lineDisc > 0 && (
                                         <div className="flex items-baseline justify-between gap-1 pl-2 text-[8.5px] font-semibold text-emerald-700">
                                             <span>Less Item Disc:</span>
                                             <span className="shrink-0 font-mono">
@@ -481,7 +504,7 @@ export default function PosReceiptSlip({
 
                 {/* Amount Totals */}
                 <div className="border-b border-dashed border-slate-400 py-1 text-[9.5px] leading-[1.2]">
-                    {hasDeductions && (
+                    {showDiscounts && hasDeductions && (
                         <div className="flex justify-between gap-1">
                             <span>Gross Subtotal:</span>
                             <span className="shrink-0 font-mono">
@@ -490,7 +513,7 @@ export default function PosReceiptSlip({
                         </div>
                     )}
 
-                    {itemDiscountTotal > 0 && (
+                    {showDiscounts && itemDiscountTotal > 0 && (
                         <div className="flex justify-between gap-1 font-semibold text-emerald-700">
                             <span>Less Item Disc:</span>
                             <span className="shrink-0 font-mono">
@@ -508,7 +531,7 @@ export default function PosReceiptSlip({
                         </div>
                     )}
 
-                    {orderDiscountTotal > 0 && (
+                    {showDiscounts && orderDiscountTotal > 0 && (
                         <div className="flex justify-between gap-1 font-semibold text-emerald-700">
                             <span>
                                 {vatReliefAmount > 0 ||

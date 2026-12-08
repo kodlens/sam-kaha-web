@@ -185,6 +185,10 @@ export type CartItem = {
     conversion_factor: number;
     quantity: number;
     unit_price: number;
+    /** Catalog price of the selected unit (before any cashier override). */
+    original_price?: number;
+    /** Cashier-entered selling price; null/undefined when using the catalog price. */
+    price_override?: number | null;
     subtotal: number;
     discount_type?: 'fixed' | 'percent';
     discount_value?: number;

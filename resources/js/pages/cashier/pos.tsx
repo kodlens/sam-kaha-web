@@ -41,6 +41,7 @@ import {
     CloseOutlined,
     LoadingOutlined,
     TagOutlined,
+    EditOutlined,
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
@@ -94,6 +95,8 @@ export default function PosTerminal({
     // Active Cart
     const [cart, setCart] = useState<CartItem[]>([]);
     const [editingDiscountCartId, setEditingDiscountCartId] = useState<string | null>(null);
+    const [editingPriceCartId, setEditingPriceCartId] = useState<string | null>(null);
+    const [priceDraft, setPriceDraft] = useState<number | null>(null);
     const [orderDiscountType, setOrderDiscountType] = useState<'percent' | 'fixed'>('percent');
     const [orderDiscountValue, setOrderDiscountValue] = useState<number>(0);
     const [isOrderDiscountOpen, setIsOrderDiscountOpen] = useState<boolean>(false);
@@ -334,6 +337,8 @@ export default function PosTerminal({
                     conversion_factor: unit.conversion_factor,
                     quantity: 1,
                     unit_price: unitPrice,
+                    original_price: unitPrice,
+                    price_override: null,
                     subtotal: unitPrice,
                     discount_type: 'percent',
                     discount_value: 0,
@@ -431,6 +436,35 @@ export default function PosTerminal({
                     ...item,
                     discount_type: nextType,
                     discount_value: Math.round(clamped * 100) / 100,
+                };
+            }),
+        );
+    };
+
+    // Cashier price override: changes the selling unit price of one cart line.
+    // Passing null (or the catalog price) restores the regular price.
+    const updateItemPrice = (cartId: string, nextPrice: number | null) => {
+        setCart((prev) =>
+            prev.map((item) => {
+                if (item.cart_id !== cartId) return item;
+                const catalogPrice = Number(item.original_price ?? item.unit_price) || 0;
+                const requested =
+                    nextPrice !== null && Number.isFinite(nextPrice) && nextPrice > 0
+                        ? Math.round(nextPrice * 100) / 100
+                        : catalogPrice;
+                const isOverride = requested !== catalogPrice;
+                const nextSubtotal = Math.round(item.quantity * requested * 100) / 100;
+                const discType = item.discount_type === 'fixed' ? 'fixed' : 'percent';
+                const rawDiscVal = Math.max(0, Number(item.discount_value || 0));
+
+                return {
+                    ...item,
+                    original_price: catalogPrice,
+                    unit_price: requested,
+                    price_override: isOverride ? requested : null,
+                    subtotal: nextSubtotal,
+                    discount_value:
+                        discType === 'fixed' ? Math.min(nextSubtotal, rawDiscVal) : rawDiscVal,
                 };
             }),
         );
@@ -707,6 +741,10 @@ export default function PosTerminal({
                 conversion_factor: i.conversion_factor,
                 quantity: i.quantity,
                 unit_price: i.unit_price,
+                price_override:
+                    i.price_override != null && Number(i.price_override) > 0
+                        ? Number(i.price_override)
+                        : null,
                 discount_type: i.discount_type === 'fixed' ? 'fixed' : 'percent',
                 discount_value: Math.max(0, Number(i.discount_value || 0)),
             })),
@@ -1221,6 +1259,15 @@ export default function PosTerminal({
                                 const manualDisc = computeItemManualDiscount(item);
                                 const lineNet = Math.max(0, Number(item.subtotal) - manualDisc);
                                 const isEditingDisc = editingDiscountCartId === item.cart_id;
+                                const isEditingPrice = editingPriceCartId === item.cart_id;
+                                const catalogPrice = Number(item.original_price ?? item.unit_price) || 0;
+                                const isPriceOverridden =
+                                    Math.round(Number(item.unit_price) * 100) !==
+                                    Math.round(catalogPrice * 100);
+                                const commitPrice = () => {
+                                    updateItemPrice(item.cart_id, priceDraft);
+                                    setEditingPriceCartId(null);
+                                };
 
                                 return (
                                     <div
@@ -1238,9 +1285,36 @@ export default function PosTerminal({
                                                     )}
                                                 </div>
                                                 <div className="text-xs text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">
-                                                    <span className="font-mono text-emerald-700 font-bold">
+                                                    {isPriceOverridden && (
+                                                        <span className="font-mono text-[11px] text-slate-400 line-through">
+                                                            ₱{catalogPrice.toFixed(2)}
+                                                        </span>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (isEditingPrice) {
+                                                                setEditingPriceCartId(null);
+                                                            } else {
+                                                                setPriceDraft(Number(item.unit_price));
+                                                                setEditingPriceCartId(item.cart_id);
+                                                            }
+                                                        }}
+                                                        title="Click to change price"
+                                                        className={`inline-flex items-center gap-1 rounded px-1 font-mono font-bold cursor-pointer border border-dashed transition-colors ${
+                                                            isPriceOverridden
+                                                                ? 'border-blue-300 bg-blue-50 text-blue-700 hover:border-blue-500'
+                                                                : 'border-transparent text-emerald-700 hover:border-emerald-400'
+                                                        }`}
+                                                    >
                                                         ₱{Number(item.unit_price).toFixed(2)}
-                                                    </span>
+                                                        <EditOutlined className="text-[10px]" />
+                                                    </button>
+                                                    {isPriceOverridden && (
+                                                        <Tag color="blue" className="text-[9px] font-bold m-0 px-1 py-0 leading-4">
+                                                            Price Changed
+                                                        </Tag>
+                                                    )}
                                                     <span>/ {item.unit_of_measure?.name || 'Unit'}</span>
                                                     {Number(item.conversion_factor) > 1 && (
                                                         <span className="text-[11px] text-slate-500">
@@ -1341,6 +1415,64 @@ export default function PosTerminal({
                                             </div>
                                         </div>
 
+                                        {/* Inline Price Override Editor */}
+                                        {isEditingPrice && (
+                                            <div className="rounded-lg border border-blue-200 bg-white p-2 space-y-1.5">
+                                                <div className="flex items-center justify-between text-[11px]">
+                                                    <span className="font-bold text-slate-700">
+                                                        Change Price / {item.unit_of_measure?.name || 'Unit'}
+                                                    </span>
+                                                    <span className="text-slate-500">
+                                                        Regular: <span className="font-mono font-semibold">₱{catalogPrice.toFixed(2)}</span>
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    <InputNumber
+                                                        size="small"
+                                                        min={0.01}
+                                                        step={1}
+                                                        precision={2}
+                                                        prefix="₱"
+                                                        value={priceDraft ?? undefined}
+                                                        onChange={(val) =>
+                                                            setPriceDraft(val === null ? null : Number(val))
+                                                        }
+                                                        onPressEnter={commitPrice}
+                                                        className="flex-1 font-mono font-bold"
+                                                        autoFocus
+                                                    />
+                                                    <Button
+                                                        size="small"
+                                                        type="primary"
+                                                        onClick={commitPrice}
+                                                        disabled={!priceDraft || priceDraft <= 0}
+                                                        className="bg-blue-600 hover:bg-blue-500 font-bold text-[11px]"
+                                                    >
+                                                        Apply
+                                                    </Button>
+                                                    <Button
+                                                        size="small"
+                                                        onClick={() => setEditingPriceCartId(null)}
+                                                        className="text-[11px]"
+                                                    >
+                                                        Cancel
+                                                    </Button>
+                                                </div>
+                                                {isPriceOverridden && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            updateItemPrice(item.cart_id, null);
+                                                            setEditingPriceCartId(null);
+                                                        }}
+                                                        className="text-[10.5px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                                                    >
+                                                        Reset to regular price (₱{catalogPrice.toFixed(2)})
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+
                                         {/* Inline Per-Product Discount Editor */}
                                         {isEditingDisc && (
                                             <div className="rounded-lg border border-emerald-200 bg-white p-2 space-y-1.5">
@@ -1409,25 +1541,41 @@ export default function PosTerminal({
                                                     <div className="flex flex-wrap items-center gap-1">
                                                         {(discType === 'percent'
                                                             ? [5, 10, 15, 20, 50]
-                                                            : [5, 10, 20, 50, 100].filter(
-                                                                  (amt) => amt <= Number(item.subtotal),
-                                                              )
-                                                        ).map((preset) => (
-                                                            <button
-                                                                key={preset}
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    updateItemDiscount(
-                                                                        item.cart_id,
-                                                                        discType,
-                                                                        preset,
-                                                                    )
-                                                                }
-                                                                className="rounded border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 cursor-pointer"
-                                                            >
-                                                                {discType === 'percent' ? `${preset}%` : `₱${preset}`}
-                                                            </button>
-                                                        ))}
+                                                            : [5, 10, 15, 20, 50, 100]
+                                                        ).map((preset) => {
+                                                            const exceedsLine =
+                                                                discType === 'fixed' &&
+                                                                preset > Number(item.subtotal || 0);
+                                                            const isActive = discVal === preset;
+                                                            return (
+                                                                <button
+                                                                    key={preset}
+                                                                    type="button"
+                                                                    disabled={exceedsLine}
+                                                                    title={
+                                                                        exceedsLine
+                                                                            ? `Exceeds line total (₱${Number(item.subtotal || 0).toFixed(2)})`
+                                                                            : undefined
+                                                                    }
+                                                                    onClick={() =>
+                                                                        updateItemDiscount(
+                                                                            item.cart_id,
+                                                                            discType,
+                                                                            preset,
+                                                                        )
+                                                                    }
+                                                                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                                                        exceedsLine
+                                                                            ? 'border-slate-100 bg-slate-50 text-slate-300 cursor-not-allowed'
+                                                                            : isActive
+                                                                              ? 'border-emerald-500 bg-emerald-600 text-white cursor-pointer'
+                                                                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-emerald-50 hover:border-emerald-300 cursor-pointer'
+                                                                    }`}
+                                                                >
+                                                                    {discType === 'percent' ? `${preset}%` : `₱${preset}`}
+                                                                </button>
+                                                            );
+                                                        })}
                                                     </div>
 
                                                     {discVal > 0 && (
@@ -1593,7 +1741,7 @@ export default function PosTerminal({
                                         <div className="flex flex-wrap items-center gap-1">
                                             {(orderDiscountType === 'percent'
                                                 ? [5, 10, 15, 20, 50]
-                                                : [5, 10, 20, 50, 100, 200].filter(
+                                                : [5, 10, 15, 20, 50, 100, 200].filter(
                                                       (amt) => amt <= calculation.orderEligibleBase,
                                                   )
                                             ).map((preset) => (
@@ -2240,6 +2388,7 @@ export default function PosTerminal({
                     <PosReceiptSlip
                         transaction={completedTransaction}
                         kickDrawerOnPrint={true}
+                        allowDiscountToggle={true}
                         onPrinted={() => {
                             setIsReceiptModalOpen(false);
                             setCompletedTransaction(null);

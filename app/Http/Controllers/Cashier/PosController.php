@@ -231,6 +231,9 @@ class PosController extends Controller
             'items.*.conversion_factor' => ['nullable', 'integer', 'min:1'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
+            // Optional cashier price override for this sale only. The product's catalog
+            // price in product_units is never modified.
+            'items.*.price_override' => ['nullable', 'numeric', 'min:0.01', 'max:9999999'],
             'items.*.discount_type' => ['nullable', 'in:fixed,percent'],
             'items.*.discount_value' => ['nullable', 'numeric', 'min:0'],
             'order_discount_type' => ['nullable', 'in:fixed,percent'],
@@ -277,7 +280,8 @@ class PosController extends Controller
             $requiresPrescription = false;
 
             // Resolve every line against the database. Price and conversion factor are
-            // NEVER taken from the client payload — only product, packaging unit and qty.
+            // taken from product_units; the only client-supplied price accepted is an
+            // explicit `price_override`, which applies to this sale only.
             $calculationItems = [];
             $resolvedItems = [];
             $neededBaseUnitsPerProduct = [];
@@ -304,7 +308,12 @@ class PosController extends Controller
 
                 $qty = (int) $itemData['quantity'];
                 $conversionFactor = max(1, (int) $productUnit->conversion_factor);
-                $unitPrice = (float) $productUnit->price;
+                $unitPrice = round((float) $productUnit->price, 2);
+
+                if (isset($itemData['price_override']) && $itemData['price_override'] !== null) {
+                    $unitPrice = round((float) $itemData['price_override'], 2);
+                }
+
                 $lineGross = round($unitPrice * $qty, 2);
 
                 $itemDiscountType = isset($itemData['discount_type']) && $itemData['discount_type'] === 'fixed'
@@ -575,6 +584,65 @@ class PosController extends Controller
     }
 
     /**
+     * Transaction history for the logged-in cashier (JSON, used by the POS History drawer).
+     * Only the cashier's own sales are returned, filtered by a single day.
+     */
+    public function transactionHistory(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $day = ! empty($validated['date'])
+            ? Carbon::createFromFormat('Y-m-d', $validated['date'])
+            : Carbon::today();
+
+        $baseQuery = Transaction::query()
+            ->where('cashier_id', $request->user()->id)
+            ->whereBetween('created_at', [$day->copy()->startOfDay(), $day->copy()->endOfDay()]);
+
+        $search = trim((string) ($validated['search'] ?? ''));
+        if ($search !== '') {
+            $baseQuery->where(function ($q) use ($search) {
+                $q->where('invoice_number', 'like', "%{$search}%")
+                    ->orWhere('customer_name', 'like', "%{$search}%")
+                    ->orWhere('payment_reference', 'like', "%{$search}%");
+            });
+        }
+
+        $summary = (clone $baseQuery)
+            ->where('status', 'completed')
+            ->selectRaw('COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total')
+            ->first();
+
+        $transactions = (clone $baseQuery)
+            ->with([
+                'cashier:id,name',
+                'prescription',
+                'items.product:id,sku,brand_name,generic_name,dosage_strength,dosage_form,is_vatable',
+                'items.unitOfMeasure:id,name,short_code',
+            ])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(20);
+
+        return response()->json([
+            'success' => true,
+            'date' => $day->toDateString(),
+            'summary' => [
+                'count' => (int) ($summary->count ?? 0),
+                'total' => round((float) ($summary->total ?? 0), 2),
+            ],
+            'transactions' => $transactions->items(),
+            'current_page' => $transactions->currentPage(),
+            'last_page' => $transactions->lastPage(),
+            'total' => $transactions->total(),
+        ]);
+    }
+
+    /**
      * Park/Hold current cart.
      */
     public function holdCart(Request $request): JsonResponse|RedirectResponse
@@ -710,7 +778,16 @@ class PosController extends Controller
 
             $usedBaseUnitsByProduct[$product->id] = $alreadyUsed + ($finalQty * $conversionFactor);
 
-            $unitPrice = round((float) $productUnit->price, 2);
+            $catalogPrice = round((float) $productUnit->price, 2);
+            $unitPrice = $catalogPrice;
+
+            // Keep a cashier price override that was in place when the cart was held.
+            if (isset($raw['price_override']) && is_numeric($raw['price_override'])
+                && (float) $raw['price_override'] > 0
+                && (int) ($raw['unit_of_measure_id'] ?? 0) === (int) $productUnit->unit_of_measure_id) {
+                $unitPrice = round((float) $raw['price_override'], 2);
+            }
+
             $subtotal = round($unitPrice * $finalQty, 2);
 
             $rawDiscountType = isset($raw['discount_type']) && $raw['discount_type'] === 'fixed'
@@ -732,6 +809,8 @@ class PosController extends Controller
                 'conversion_factor' => $conversionFactor,
                 'quantity' => $finalQty,
                 'unit_price' => $unitPrice,
+                'original_price' => $catalogPrice,
+                'price_override' => $unitPrice !== $catalogPrice ? $unitPrice : null,
                 'subtotal' => $subtotal,
                 'discount_type' => $rawDiscountType,
                 'discount_value' => round($clampedDiscountValue, 2),

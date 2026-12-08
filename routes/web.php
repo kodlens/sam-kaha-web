@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountPasswordController;
+use App\Http\Controllers\AccountProfileController;
 use App\Http\Controllers\Admin\BatchController;
 use App\Http\Controllers\Admin\BusinessSettingController;
 use App\Http\Controllers\Admin\CategoryController;
@@ -42,6 +43,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::put('/account/password', [AccountPasswordController::class, 'update'])
         ->middleware('throttle:10,1')
         ->name('account.password.update');
+
+    // Self-service profile (name, sex, phone). Username/email is admin-only.
+    Route::put('/account/profile', [AccountProfileController::class, 'update'])
+        ->middleware('throttle:10,1')
+        ->name('account.profile.update');
 
     // Admin module routes (Admin accounts only)
     Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function () {
@@ -115,6 +121,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::prefix('cashier')->name('cashier.')->middleware('role:cashier')->group(function () {
         Route::get('/pos', [PosController::class, 'index'])->name('pos');
         Route::get('/pos/products', [PosController::class, 'searchProducts'])->name('pos.products');
+        Route::get('/pos/transactions', [PosController::class, 'transactionHistory'])->name('pos.transactions');
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->name('pos.checkout');
         Route::post('/pos/hold-cart', [PosController::class, 'holdCart'])->name('pos.hold-cart');
         Route::post('/pos/held-cart/{heldCart}/recall', [PosController::class, 'recallHeldCart'])->name('pos.recall-held-cart');
