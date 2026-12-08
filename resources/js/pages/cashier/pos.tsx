@@ -18,6 +18,7 @@ import {
     message,
     Drawer,
     Popconfirm,
+    Select,
 } from 'antd';
 import {
     BarcodeOutlined,
@@ -998,60 +999,64 @@ export default function PosTerminal({
                         </div>
                     </div>
 
-                    {/* PRODUCT CATEGORY PILLS BAR */}
+                    {/* PRODUCT CATEGORY DROPDOWN */}
                     {visibleCategoryPills.length > 0 && (
-                        <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 px-0.5 shrink-0">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setSelectedSubCategory('all');
+                        <div className="flex items-center gap-2 py-0.5 px-0.5 shrink-0">
+                            <span className="text-xs font-bold text-slate-600 whitespace-nowrap">Category:</span>
+                            <Select
+                                showSearch={{ optionFilterProp: 'searchLabel' }}
+                                value={selectedSubCategory}
+                                onChange={(nextCat: string) => {
+                                    setSelectedSubCategory(nextCat);
                                     void fetchPosProducts({
                                         query: searchQuery,
                                         department: selectedCategory,
-                                        category: 'all',
+                                        category: nextCat,
                                         mode: 'filter',
                                     });
+                                    window.setTimeout(() => searchInputRef.current?.focus(), 50);
                                 }}
-                                className={`px-3 py-1 rounded-full text-xs font-bold transition-all whitespace-nowrap border cursor-pointer ${
-                                    selectedSubCategory === 'all' && hasSearched
-                                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-2xs'
-                                        : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-400 hover:text-emerald-700'
-                                }`}
-                            >
-                                All Categories
-                            </button>
-                            {visibleCategoryPills.map((cat) => (
+                                className="w-full sm:w-72"
+                                popupMatchSelectWidth={false}
+                                listHeight={320}
+                                options={[
+                                    {
+                                        value: 'all',
+                                        searchLabel: 'All Categories',
+                                        label: <span className="font-semibold">All Categories</span>,
+                                    },
+                                    ...visibleCategoryPills.map((cat) => ({
+                                        value: cat.key,
+                                        searchLabel: cat.label,
+                                        label: (
+                                            <div className="flex items-center justify-between gap-3">
+                                                <span className="truncate">{cat.label}</span>
+                                                <span className="font-mono text-[10px] px-1.5 rounded-full font-bold bg-slate-100 text-slate-600">
+                                                    {cat.count}
+                                                </span>
+                                            </div>
+                                        ),
+                                    })),
+                                ]}
+                            />
+                            {selectedSubCategory !== 'all' && (
                                 <button
-                                    key={cat.key}
                                     type="button"
                                     onClick={() => {
-                                        const nextCat = selectedSubCategory === cat.key ? 'all' : cat.key;
-                                        setSelectedSubCategory(nextCat);
+                                        setSelectedSubCategory('all');
                                         void fetchPosProducts({
                                             query: searchQuery,
                                             department: selectedCategory,
-                                            category: nextCat,
+                                            category: 'all',
                                             mode: 'filter',
                                         });
                                     }}
-                                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-all whitespace-nowrap border flex items-center gap-1.5 cursor-pointer ${
-                                        selectedSubCategory === cat.key
-                                            ? 'bg-emerald-600 border-emerald-600 text-white font-bold shadow-2xs'
-                                            : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-400 hover:text-emerald-700'
-                                    }`}
+                                    title="Clear category filter"
+                                    className="text-xs font-semibold text-slate-500 hover:text-rose-600 whitespace-nowrap cursor-pointer"
                                 >
-                                    <span>{cat.label}</span>
-                                    <span
-                                        className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                                            selectedSubCategory === cat.key
-                                                ? 'bg-white/25 text-white'
-                                                : 'bg-slate-100 text-slate-600'
-                                        }`}
-                                    >
-                                        {cat.count}
-                                    </span>
+                                    <CloseOutlined className="text-[10px]" /> Clear
                                 </button>
-                            ))}
+                            )}
                         </div>
                     )}
 
