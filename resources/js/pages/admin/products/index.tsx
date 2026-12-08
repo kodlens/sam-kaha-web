@@ -102,6 +102,12 @@ export default function ProductsIndex({
     // Default base UOM
     const defaultBaseUom = unitsOfMeasure.find((u) => u.short_code === 'pc') || unitsOfMeasure[0];
 
+    const nowDate = new Date();
+    const dateStamp = `${nowDate.getFullYear()}${String(nowDate.getMonth() + 1).padStart(2, '0')}${String(nowDate.getDate()).padStart(2, '0')}`;
+    const defaultInitialBatch = `INIT-${dateStamp}`;
+    const tomorrowObj = new Date(nowDate.getTime() + 86400000);
+    const minExpiryDate = `${tomorrowObj.getFullYear()}-${String(tomorrowObj.getMonth() + 1).padStart(2, '0')}-${String(tomorrowObj.getDate()).padStart(2, '0')}`;
+
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm<{
         product_type: ProductType;
         brand_name: string;
@@ -121,6 +127,10 @@ export default function ProductsIndex({
         storage_conditions: string;
         description: string;
         is_active: boolean;
+        initial_stock: number;
+        initial_batch_number: string;
+        initial_expiry_date: string;
+        initial_supplier_name: string;
         units: {
             unit_of_measure_id: number;
             conversion_factor: number;
@@ -147,6 +157,10 @@ export default function ProductsIndex({
         storage_conditions: 'Store below 30°C',
         description: '',
         is_active: true,
+        initial_stock: 0,
+        initial_batch_number: defaultInitialBatch,
+        initial_expiry_date: '',
+        initial_supplier_name: '',
         units: [
             {
                 unit_of_measure_id: defaultBaseUom ? defaultBaseUom.id : 1,
@@ -157,6 +171,13 @@ export default function ProductsIndex({
             },
         ],
     });
+
+    const selectedBaseUnitRow = data.units.find((u) => u.is_base_unit) || data.units[0];
+    const selectedBaseUom = unitsOfMeasure.find((u) => u.id === selectedBaseUnitRow?.unit_of_measure_id);
+    const baseUnitLabel = selectedBaseUom
+        ? `${selectedBaseUom.name} (${selectedBaseUom.short_code})`
+        : 'Base Unit (pcs)';
+    const baseUnitShortCode = selectedBaseUom?.short_code || 'pcs';
 
     const handleSearch = (newType?: string) => {
         const activeType = newType !== undefined ? newType : typeFilter;
@@ -221,6 +242,10 @@ export default function ProductsIndex({
             storage_conditions: 'Store below 30°C',
             description: '',
             is_active: true,
+            initial_stock: 0,
+            initial_batch_number: defaultInitialBatch,
+            initial_expiry_date: '',
+            initial_supplier_name: '',
             units: [
                 {
                     unit_of_measure_id: initialUomId,
@@ -279,6 +304,10 @@ export default function ProductsIndex({
             storage_conditions: product.storage_conditions || '',
             description: product.description || '',
             is_active: product.is_active,
+            initial_stock: 0,
+            initial_batch_number: defaultInitialBatch,
+            initial_expiry_date: '',
+            initial_supplier_name: '',
             units: formattedUnits,
         });
         setIsModalOpen(true);
@@ -1152,6 +1181,20 @@ export default function ProductsIndex({
 
                                     <div className="flex-1 min-w-25">
                                         <label className="text-[10px] font-bold text-slate-500 block">
+                                            Unit Cost (₱)
+                                        </label>
+                                        <InputNumber
+                                            min={0}
+                                            step={0.25}
+                                            value={unitRow.cost}
+                                            onChange={(val) => updateUnitRow(index, 'cost', val ?? 0)}
+                                            className="w-full rounded-lg font-mono"
+                                            prefix="₱"
+                                        />
+                                    </div>
+
+                                    <div className="flex-1 min-w-25">
+                                        <label className="text-[10px] font-bold text-slate-500 block">
                                             Selling Price (₱) *
                                         </label>
                                         <InputNumber
@@ -1197,6 +1240,171 @@ export default function ProductsIndex({
                             ))}
                         </div>
                     </div>
+
+                    {/* SECTION 4: INITIAL / OPENING STOCK & REORDER ALERT */}
+                    {!editingProduct ? (
+                        <div className="p-3 bg-amber-50/40 rounded-xl border border-amber-200/90 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                                <div>
+                                    <span className="text-xs font-bold text-slate-900 uppercase tracking-wider block">
+                                        4. Initial / Opening Stock Quantity (First-Time Encoding)
+                                    </span>
+                                    <span className="text-[11px] text-slate-600">
+                                        Enter starting shelf quantity in{' '}
+                                        <strong>{baseUnitLabel}</strong> so this item is immediately stocked and audited. Leave at 0 to stock later.
+                                    </span>
+                                </div>
+                                <Tag color="emerald" className="m-0 text-[10px] font-bold uppercase shrink-0">
+                                    Optional
+                                </Tag>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                                <div className="sm:col-span-7">
+                                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                                        Initial Stock Quantity ({baseUnitShortCode})
+                                    </label>
+                                    <InputNumber
+                                        min={0}
+                                        precision={0}
+                                        value={data.initial_stock}
+                                        onChange={(val) =>
+                                            setData('initial_stock', Math.max(0, Math.floor(Number(val ?? 0))))
+                                        }
+                                        className="w-full rounded-xl font-mono font-bold"
+                                        size="middle"
+                                    />
+                                    {errors.initial_stock && (
+                                        <span className="text-xs text-red-600 mt-1 block">{errors.initial_stock}</span>
+                                    )}
+                                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                        <span className="text-[11px] text-slate-400">Quick qty:</span>
+                                        {[0, 10, 25, 50, 100, 500].map((preset) => (
+                                            <button
+                                                key={preset}
+                                                type="button"
+                                                onClick={() => setData('initial_stock', preset)}
+                                                className={`text-[11px] px-2 py-0.5 rounded font-mono font-semibold cursor-pointer border transition-colors ${
+                                                    data.initial_stock === preset
+                                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                                        : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                                                }`}
+                                            >
+                                                {preset}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="sm:col-span-5">
+                                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                                        Low-Stock Reorder Alert ({baseUnitShortCode})
+                                    </label>
+                                    <InputNumber
+                                        min={0}
+                                        precision={0}
+                                        value={data.reorder_level}
+                                        onChange={(val) =>
+                                            setData('reorder_level', Math.max(0, Math.floor(Number(val ?? 0))))
+                                        }
+                                        className="w-full rounded-xl font-mono"
+                                    />
+                                    {errors.reorder_level && (
+                                        <span className="text-xs text-red-600 mt-1 block">{errors.reorder_level}</span>
+                                    )}
+                                </div>
+                            </div>
+
+                            {data.track_batch_expiry && data.initial_stock > 0 && (
+                                <div className="p-3 bg-white rounded-xl border border-amber-200 space-y-2.5">
+                                    <div className="text-[11px] font-bold text-amber-900">
+                                        FEFO Opening Batch Details (Required because Track Batch & Expiry is ON)
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 block mb-1">
+                                                Batch / Lot Number
+                                            </label>
+                                            <Input
+                                                placeholder={defaultInitialBatch}
+                                                value={data.initial_batch_number}
+                                                onChange={(e) =>
+                                                    setData('initial_batch_number', e.target.value.toUpperCase())
+                                                }
+                                                status={errors.initial_batch_number ? 'error' : ''}
+                                                className="rounded-xl font-mono text-xs"
+                                            />
+                                            {errors.initial_batch_number && (
+                                                <span className="text-xs text-red-600 mt-1 block">
+                                                    {errors.initial_batch_number}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 block mb-1">
+                                                Expiry Date <span className="text-red-500">*</span>
+                                            </label>
+                                            <Input
+                                                type="date"
+                                                min={minExpiryDate}
+                                                value={data.initial_expiry_date}
+                                                onChange={(e) => setData('initial_expiry_date', e.target.value)}
+                                                status={errors.initial_expiry_date ? 'error' : ''}
+                                                className="rounded-xl text-xs"
+                                                required
+                                            />
+                                            {errors.initial_expiry_date && (
+                                                <span className="text-xs text-red-600 mt-1 block">
+                                                    {errors.initial_expiry_date}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 block mb-1">
+                                                Supplier (Optional)
+                                            </label>
+                                            <Input
+                                                placeholder="e.g. Unilab / Opening Stock"
+                                                value={data.initial_supplier_name}
+                                                onChange={(e) => setData('initial_supplier_name', e.target.value)}
+                                                className="rounded-xl text-xs"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <span className="text-xs font-bold text-slate-800 block">
+                                    Current Recorded Balance:{' '}
+                                    <span className="font-mono text-emerald-700">
+                                        {(editingProduct.total_stock ?? 0).toLocaleString()} {baseUnitShortCode}
+                                    </span>
+                                </span>
+                                <span className="text-[11px] text-slate-500">
+                                    Use <strong>Update Qty</strong> or <strong>FEFO Batches</strong> on the table to record audited stock adjustments.
+                                </span>
+                            </div>
+                            <div className="w-full sm:w-48 shrink-0">
+                                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                                    Reorder Alert ({baseUnitShortCode})
+                                </label>
+                                <InputNumber
+                                    min={0}
+                                    precision={0}
+                                    value={data.reorder_level}
+                                    onChange={(val) =>
+                                        setData('reorder_level', Math.max(0, Math.floor(Number(val ?? 0))))
+                                    }
+                                    className="w-full rounded-xl font-mono"
+                                />
+                            </div>
+                        </div>
+                    )}
 
                     {/* MODAL ACTIONS */}
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">

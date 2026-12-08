@@ -11,6 +11,7 @@ use App\Models\StockMovement;
 use App\Models\UnitOfMeasure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -120,13 +121,18 @@ class ProductController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
-        $productType = $request->input('product_type', 'medicine');
+        $productType = (string) $request->input('product_type', 'medicine');
+        $isMedicine = $productType === 'medicine';
+        $trackBatchExpiry = $request->has('track_batch_expiry')
+            ? $request->boolean('track_batch_expiry')
+            : $isMedicine;
+        $initialStock = max(0, (int) $request->input('initial_stock', 0));
 
         $validated = $request->validate([
             'product_type' => ['required', 'in:medicine,grocery,medical_supply'],
             'brand_name' => ['required', 'string', 'max:150'],
             'generic_name' => [
-                Rule::requiredIf($productType === 'medicine'),
+                Rule::requiredIf($isMedicine),
                 'nullable',
                 'string',
                 'max:200',
@@ -152,20 +158,27 @@ class ProductController extends Controller
             'units.*.price' => ['required', 'numeric', 'min:0'],
             'units.*.cost' => ['nullable', 'numeric', 'min:0'],
             'units.*.is_base_unit' => ['boolean'],
+            'initial_stock' => ['nullable', 'integer', 'min:0'],
+            'initial_batch_number' => ['nullable', 'string', 'max:100'],
+            'initial_expiry_date' => [
+                Rule::requiredIf(fn (): bool => $trackBatchExpiry && $initialStock > 0),
+                'nullable',
+                'date',
+                'after:today',
+            ],
+            'initial_supplier_name' => ['nullable', 'string', 'max:150'],
+        ], [
+            'initial_expiry_date.required' => 'Expiry date is required when adding initial stock for a FEFO batch-tracked item.',
+            'initial_expiry_date.after' => 'Expiry date for initial stock must be a future date.',
         ]);
 
-        DB::transaction(function () use ($validated, $request, $productType) {
-            $isMedicine = $productType === 'medicine';
+        DB::transaction(function () use ($validated, $request, $productType, $isMedicine, $trackBatchExpiry, $initialStock) {
             $isSupply = $productType === 'medical_supply';
 
             // Groceries default to non-SC discountable unless explicitly flagged
             $scDiscountable = $isMedicine || $isSupply
                 ? $request->boolean('sc_pwd_discountable', true)
                 : $request->boolean('sc_pwd_discountable', false);
-
-            $trackBatchExpiry = $request->has('track_batch_expiry')
-                ? $request->boolean('track_batch_expiry')
-                : $isMedicine;
 
             [$resolvedCategoryId, $resolvedCategoryName] = $this->resolveCategory(
                 $validated['category_id'] ?? null,
@@ -187,28 +200,106 @@ class ProductController extends Controller
                 'is_vatable' => $request->boolean('is_vatable', true),
                 'sc_pwd_discountable' => $scDiscountable,
                 'track_batch_expiry' => $trackBatchExpiry,
-                'stock_quantity' => 0,
+                'stock_quantity' => (! $trackBatchExpiry && $initialStock > 0) ? $initialStock : 0,
                 'reorder_level' => $validated['reorder_level'],
                 'storage_conditions' => $validated['storage_conditions'] ?? null,
                 'description' => $validated['description'] ?? null,
                 'is_active' => $request->boolean('is_active', true),
             ]);
 
-            foreach ($validated['units'] as $unitData) {
-                ProductUnit::create([
+            $hasExplicitBase = collect($validated['units'])->contains(fn (array $u): bool => ! empty($u['is_base_unit']));
+            /** @var ProductUnit|null $baseProductUnit */
+            $baseProductUnit = null;
+
+            foreach ($validated['units'] as $idx => $unitData) {
+                $isBase = $hasExplicitBase ? (bool) ($unitData['is_base_unit'] ?? false) : $idx === 0;
+
+                $createdUnit = ProductUnit::create([
                     'product_id' => $product->id,
                     'unit_of_measure_id' => $unitData['unit_of_measure_id'],
-                    'conversion_factor' => $unitData['conversion_factor'],
+                    'conversion_factor' => $isBase ? 1 : $unitData['conversion_factor'],
                     'price' => $unitData['price'],
                     'cost' => $unitData['cost'] ?? null,
-                    'is_base_unit' => $unitData['is_base_unit'] ?? false,
+                    'is_base_unit' => $isBase,
                 ]);
+
+                if ($isBase || $baseProductUnit === null) {
+                    $baseProductUnit = $createdUnit;
+                }
+            }
+
+            if ($initialStock > 0) {
+                $baseUomId = $baseProductUnit?->unit_of_measure_id;
+                $baseUnitCost = $baseProductUnit?->cost !== null ? (float) $baseProductUnit->cost : 0.0;
+                $datePart = now()->format('Ymd');
+                $seq = StockMovement::where('reference_id', 'like', "RCV-{$datePart}-%")->count() + 1;
+                $refId = 'RCV-'.$datePart.'-'.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+
+                if ($trackBatchExpiry) {
+                    $batchNumber = strtoupper(trim((string) ($validated['initial_batch_number'] ?? '')));
+                    if ($batchNumber === '') {
+                        $batchNumber = 'INIT-'.$datePart;
+                    }
+
+                    $expiryDateStr = (string) $validated['initial_expiry_date'];
+                    $daysUntil = Carbon::now()->diffInDays(Carbon::parse($expiryDateStr), false);
+                    $batchStatus = $daysUntil <= 90 ? 'near_expiry' : 'active';
+                    $supplierName = ! empty($validated['initial_supplier_name'])
+                        ? trim((string) $validated['initial_supplier_name'])
+                        : null;
+
+                    $batch = ProductBatch::create([
+                        'product_id' => $product->id,
+                        'batch_number' => $batchNumber,
+                        'expiry_date' => $expiryDateStr,
+                        'manufacturing_date' => null,
+                        'received_date' => now()->toDateString(),
+                        'quantity_received' => $initialStock,
+                        'quantity_remaining' => $initialStock,
+                        'unit_cost' => $baseUnitCost,
+                        'supplier_name' => $supplierName,
+                        'supplier_invoice_no' => null,
+                        'status' => $batchStatus,
+                        'notes' => 'Initial opening stock batch recorded on product creation',
+                    ]);
+
+                    StockMovement::create([
+                        'product_id' => $product->id,
+                        'product_batch_id' => $batch->id,
+                        'unit_of_measure_id' => $baseUomId,
+                        'movement_type' => 'purchase_receiving',
+                        'quantity' => $initialStock,
+                        'quantity_in_base_units' => $initialStock,
+                        'balance_before' => 0,
+                        'balance_after' => $initialStock,
+                        'reference_type' => 'batch_receive',
+                        'reference_id' => $refId,
+                        'user_id' => $request->user()?->id,
+                        'notes' => "Initial opening stock (Batch {$batch->batch_number}) recorded on product creation",
+                    ]);
+                } else {
+                    StockMovement::create([
+                        'product_id' => $product->id,
+                        'product_batch_id' => null,
+                        'unit_of_measure_id' => $baseUomId,
+                        'movement_type' => 'purchase_receiving',
+                        'quantity' => $initialStock,
+                        'quantity_in_base_units' => $initialStock,
+                        'balance_before' => 0,
+                        'balance_after' => $initialStock,
+                        'reference_type' => 'inventory_adjustment',
+                        'reference_id' => $refId,
+                        'user_id' => $request->user()?->id,
+                        'notes' => 'Initial opening stock recorded on product creation',
+                    ]);
+                }
             }
         });
 
         $typeLabel = ucfirst(str_replace('_', ' ', $validated['product_type']));
+        $stockNote = $initialStock > 0 ? " with {$initialStock} initial stock units" : '';
 
-        return redirect()->back()->with('success', "{$typeLabel} '{$validated['brand_name']}' created successfully.");
+        return redirect()->back()->with('success', "{$typeLabel} '{$validated['brand_name']}' created{$stockNote} successfully.");
     }
 
     /**

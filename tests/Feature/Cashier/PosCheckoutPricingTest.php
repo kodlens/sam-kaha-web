@@ -140,3 +140,59 @@ test('stock check combines box and piece lines of the same product', function ()
 
     expect($this->batch->fresh()->quantity_remaining)->toBe(100);
 });
+
+test('checkout applies fixed peso and percentage per-product discounts accurately', function () {
+    // Line 1: 1 box @ 90.00 with 10% discount => 9.00 discount, 81.00 net
+    // Line 2: 4 pcs @ 5.00 = 20.00 with ₱5.00 fixed discount => 5.00 discount, 15.00 net
+    // Gross = 110.00, Total Discount = 14.00, Total Net = 96.00
+    checkout($this, [
+        [
+            'product_id' => $this->product->id,
+            'unit_of_measure_id' => $this->box->id,
+            'quantity' => 1,
+            'discount_type' => 'percent',
+            'discount_value' => 10,
+        ],
+        [
+            'product_id' => $this->product->id,
+            'unit_of_measure_id' => $this->piece->id,
+            'quantity' => 4,
+            'discount_type' => 'fixed',
+            'discount_value' => 5,
+        ],
+    ], 100)->assertOk();
+
+    $transaction = Transaction::with('items')->latest('id')->first();
+    expect((float) $transaction->subtotal)->toBe(110.00)
+        ->and((float) $transaction->discount_amount)->toBe(14.00)
+        ->and((float) $transaction->total_amount)->toBe(96.00)
+        ->and((float) $transaction->change_amount)->toBe(4.00);
+
+    $boxItem = $transaction->items->firstWhere('unit_of_measure_id', $this->box->id);
+    $pcItem = $transaction->items->firstWhere('unit_of_measure_id', $this->piece->id);
+
+    expect((float) $boxItem->discount_amount)->toBe(9.00)
+        ->and((float) $boxItem->total_amount)->toBe(81.00)
+        ->and((float) $pcItem->discount_amount)->toBe(5.00)
+        ->and((float) $pcItem->total_amount)->toBe(15.00);
+});
+
+test('checkout rejects per-product discount exceeding 100 percent or line subtotal', function () {
+    checkout($this, [[
+        'product_id' => $this->product->id,
+        'unit_of_measure_id' => $this->piece->id,
+        'quantity' => 2, // subtotal = 10.00
+        'discount_type' => 'fixed',
+        'discount_value' => 15.00,
+    ]])->assertStatus(422);
+
+    checkout($this, [[
+        'product_id' => $this->product->id,
+        'unit_of_measure_id' => $this->piece->id,
+        'quantity' => 2,
+        'discount_type' => 'percent',
+        'discount_value' => 120,
+    ]])->assertStatus(422);
+
+    expect(Transaction::count())->toBe(0);
+});

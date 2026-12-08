@@ -260,8 +260,10 @@ class ReportController extends Controller
             $discountAmount += $txDiscount;
             $netSales += $txNet;
 
+            $txItemDiscount = (float) $tx->items->sum(fn ($it) => (float) ($it->discount_amount ?? 0));
             if ($tx->discountType && $tx->discountType->is_statutory) {
-                $statutoryDiscountTotal += $txDiscount;
+                $statutoryDiscountTotal += max(0.0, $txDiscount - $txItemDiscount);
+                $promoDiscountTotal += $txItemDiscount;
             } else {
                 $promoDiscountTotal += $txDiscount;
             }

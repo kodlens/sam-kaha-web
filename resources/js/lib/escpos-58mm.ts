@@ -170,6 +170,15 @@ export function buildSalesOrderEscPos(
     const vatAmount = Number(transaction.vat_amount || 0);
     const vatReliefAmount = Number(transaction.vat_relief_amount || 0);
     const discountAmount = Number(transaction.discount_amount || 0);
+    const itemDiscountTotal =
+        Math.round(
+            (transaction.items || []).reduce(
+                (sum, it) => sum + Number(it.discount_amount || 0),
+                0,
+            ) * 100,
+        ) / 100;
+    const orderDiscountTotal =
+        Math.round(Math.max(0, discountAmount - itemDiscountTotal) * 100) / 100;
     const totalAmount = Number(transaction.total_amount || 0);
     const paidAmount = Number(transaction.paid_amount || 0);
     const changeAmount = Number(transaction.change_amount || 0);
@@ -246,18 +255,30 @@ export function buildSalesOrderEscPos(
             out += `${BOLD_ON}${line}${BOLD_OFF}\n`;
         }
 
+        const lineGross = Number(item.subtotal ?? item.total_amount ?? 0);
+        const lineDisc = Number(item.discount_amount || 0);
+        const isLineVatExempt =
+            orderDiscountTotal > 0 &&
+            vatReliefAmount > 0 &&
+            item.sc_pwd_discountable &&
+            lineDisc === 0;
+
         const uomLabel =
             item.unit_of_measure?.short_code ||
             item.unit_of_measure?.name ||
             '';
         const taxTag = settings.showBirTaxBreakdown
-            ? ` (${item.is_vatable ? (discountAmount > 0 && item.sc_pwd_discountable ? 'VAT-Ex' : 'VAT') : 'Non-VAT'})`
+            ? ` (${item.is_vatable ? (isLineVatExempt ? 'VAT-Ex' : 'VAT') : 'Non-VAT'})`
             : '';
         const qtyLine = `${item.quantity} ${uomLabel} @ ${peso(Number(item.unit_price))}${taxTag}`;
 
-        out += formatRow(qtyLine, peso(Number(item.total_amount)), {
+        out += formatRow(qtyLine, peso(lineGross), {
             boldRight: true,
         });
+
+        if (lineDisc > 0) {
+            out += formatRow('  Less Item Disc:', `-${peso(lineDisc)}`);
+        }
     }
 
     out += DASH_DIVIDER;
@@ -266,11 +287,18 @@ export function buildSalesOrderEscPos(
     if (hasDeductions) {
         out += formatRow('Gross Subtotal:', peso(subtotal));
     }
+    if (itemDiscountTotal > 0) {
+        out += formatRow('Less Item Disc:', `-${peso(itemDiscountTotal)}`);
+    }
     if (vatReliefAmount > 0) {
         out += formatRow('Less 12% VAT Ex:', `-${peso(vatReliefAmount)}`);
     }
-    if (discountAmount > 0) {
-        out += formatRow('Less SC/PWD Disc:', `-${peso(discountAmount)}`);
+    if (orderDiscountTotal > 0) {
+        const orderDiscLabel =
+            vatReliefAmount > 0 || Boolean(transaction.customer_name)
+                ? 'Less SC/PWD Disc:'
+                : 'Less Promo Disc:';
+        out += formatRow(orderDiscLabel, `-${peso(orderDiscountTotal)}`);
     }
 
     out += formatRow('TOTAL DUE:', peso(totalAmount), { bold: true });

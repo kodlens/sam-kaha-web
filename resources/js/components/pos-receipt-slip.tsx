@@ -245,6 +245,15 @@ export default function PosReceiptSlip({
     const vatAmount = Number(transaction.vat_amount || 0);
     const vatReliefAmount = Number(transaction.vat_relief_amount || 0);
     const discountAmount = Number(transaction.discount_amount || 0);
+    const itemDiscountTotal =
+        Math.round(
+            (transaction.items || []).reduce(
+                (sum, it) => sum + Number(it.discount_amount || 0),
+                0,
+            ) * 100,
+        ) / 100;
+    const orderDiscountTotal =
+        Math.round(Math.max(0, discountAmount - itemDiscountTotal) * 100) / 100;
     const totalAmount = Number(transaction.total_amount || 0);
     const paidAmount = Number(transaction.paid_amount || 0);
     const changeAmount = Number(transaction.change_amount || 0);
@@ -420,32 +429,53 @@ export default function PosReceiptSlip({
                     </div>
 
                     <div className="divide-y divide-dotted divide-slate-300 text-[9px] leading-[1.15]">
-                        {transaction.items?.map((item, idx) => (
-                            <div key={idx} className="py-0.5">
-                                <p className="m-0 font-bold wrap-break-word text-slate-950">
-                                    {item.product?.generic_name
-                                        ? `${item.product.generic_name} (${item.product.brand_name})`
-                                        : item.product?.brand_name}
-                                    {item.product?.dosage_strength
-                                        ? ` ${item.product.dosage_strength}`
-                                        : ''}
-                                </p>
-                                <div className="flex items-baseline justify-between gap-1 text-[8.5px] text-slate-700">
-                                    <span>
-                                        {item.quantity}{' '}
-                                        {item.unit_of_measure?.short_code ||
-                                            item.unit_of_measure?.name}{' '}
-                                        @ ₱{Number(item.unit_price).toFixed(2)}
-                                        {showBirTaxBreakdown
-                                            ? ` (${item.is_vatable ? (discountAmount > 0 && item.sc_pwd_discountable ? 'VAT-Ex' : 'VAT') : 'Non-VAT'})`
+                        {transaction.items?.map((item, idx) => {
+                            const lineGross = Number(
+                                item.subtotal ?? item.total_amount ?? 0,
+                            );
+                            const lineDisc = Number(item.discount_amount || 0);
+                            const isLineVatExempt =
+                                orderDiscountTotal > 0 &&
+                                vatReliefAmount > 0 &&
+                                item.sc_pwd_discountable &&
+                                lineDisc === 0;
+
+                            return (
+                                <div key={idx} className="py-0.5">
+                                    <p className="m-0 font-bold wrap-break-word text-slate-950">
+                                        {item.product?.generic_name
+                                            ? `${item.product.generic_name} (${item.product.brand_name})`
+                                            : item.product?.brand_name}
+                                        {item.product?.dosage_strength
+                                            ? ` ${item.product.dosage_strength}`
                                             : ''}
-                                    </span>
-                                    <span className="shrink-0 font-mono text-[9.5px] font-bold text-slate-950">
-                                        ₱{Number(item.total_amount).toFixed(2)}
-                                    </span>
+                                    </p>
+                                    <div className="flex items-baseline justify-between gap-1 text-[8.5px] text-slate-700">
+                                        <span>
+                                            {item.quantity}{' '}
+                                            {item.unit_of_measure?.short_code ||
+                                                item.unit_of_measure?.name}{' '}
+                                            @ ₱
+                                            {Number(item.unit_price).toFixed(2)}
+                                            {showBirTaxBreakdown
+                                                ? ` (${item.is_vatable ? (isLineVatExempt ? 'VAT-Ex' : 'VAT') : 'Non-VAT'})`
+                                                : ''}
+                                        </span>
+                                        <span className="shrink-0 font-mono text-[9.5px] font-bold text-slate-950">
+                                            ₱{lineGross.toFixed(2)}
+                                        </span>
+                                    </div>
+                                    {lineDisc > 0 && (
+                                        <div className="flex items-baseline justify-between gap-1 pl-2 text-[8.5px] font-semibold text-emerald-700">
+                                            <span>Less Item Disc:</span>
+                                            <span className="shrink-0 font-mono">
+                                                -₱{lineDisc.toFixed(2)}
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 </div>
 
@@ -460,6 +490,15 @@ export default function PosReceiptSlip({
                         </div>
                     )}
 
+                    {itemDiscountTotal > 0 && (
+                        <div className="flex justify-between gap-1 font-semibold text-emerald-700">
+                            <span>Less Item Disc:</span>
+                            <span className="shrink-0 font-mono">
+                                -₱{itemDiscountTotal.toFixed(2)}
+                            </span>
+                        </div>
+                    )}
+
                     {vatReliefAmount > 0 && (
                         <div className="flex justify-between gap-1 text-blue-700">
                             <span>Less 12% VAT Ex:</span>
@@ -469,11 +508,16 @@ export default function PosReceiptSlip({
                         </div>
                     )}
 
-                    {discountAmount > 0 && (
+                    {orderDiscountTotal > 0 && (
                         <div className="flex justify-between gap-1 font-semibold text-emerald-700">
-                            <span>Less SC/PWD Disc:</span>
+                            <span>
+                                {vatReliefAmount > 0 ||
+                                Boolean(transaction.customer_name)
+                                    ? 'Less SC/PWD Disc:'
+                                    : 'Less Promo Disc:'}
+                            </span>
                             <span className="shrink-0 font-mono">
-                                -₱{discountAmount.toFixed(2)}
+                                -₱{orderDiscountTotal.toFixed(2)}
                             </span>
                         </div>
                     )}

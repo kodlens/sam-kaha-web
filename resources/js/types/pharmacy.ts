@@ -186,6 +186,8 @@ export type CartItem = {
     quantity: number;
     unit_price: number;
     subtotal: number;
+    discount_type?: 'fixed' | 'percent';
+    discount_value?: number;
     requires_prescription: boolean;
     is_vatable: boolean;
     sc_pwd_discountable: boolean;

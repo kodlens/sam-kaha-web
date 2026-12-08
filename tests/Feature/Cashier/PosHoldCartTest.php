@@ -63,6 +63,8 @@ test('recalling an old held cart re-hydrates live prices, caps to remaining stoc
                 'quantity' => '8',
                 'unit_price' => '8.50',
                 'subtotal' => '68.00',
+                'discount_type' => 'fixed',
+                'discount_value' => '60.00',
             ],
         ],
     ]);
@@ -76,6 +78,8 @@ test('recalling an old held cart re-hydrates live prices, caps to remaining stoc
         ->and($res->json('items.0.quantity'))->toBe(5)
         ->and((float) $res->json('items.0.unit_price'))->toBe(10.00)
         ->and((float) $res->json('items.0.subtotal'))->toBe(50.00)
+        ->and($res->json('items.0.discount_type'))->toBe('fixed')
+        ->and((float) $res->json('items.0.discount_value'))->toBe(50.00)
         ->and($res->json('items.0.product.total_stock_base'))->toBe(5)
         ->and($res->json('warnings'))->not->toBeEmpty()
         ->and(HeldCart::find($held->id))->toBeNull();

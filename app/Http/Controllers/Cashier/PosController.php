@@ -231,6 +231,8 @@ class PosController extends Controller
             'items.*.conversion_factor' => ['nullable', 'integer', 'min:1'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
+            'items.*.discount_type' => ['nullable', 'in:fixed,percent'],
+            'items.*.discount_value' => ['nullable', 'numeric', 'min:0'],
             'discount_type_id' => ['nullable', 'exists:discount_types,id'],
             'customer_name' => ['nullable', 'string', 'max:150'],
             'customer_id_number' => ['nullable', 'string', 'max:100'],
@@ -301,6 +303,23 @@ class PosController extends Controller
                 $qty = (int) $itemData['quantity'];
                 $conversionFactor = max(1, (int) $productUnit->conversion_factor);
                 $unitPrice = (float) $productUnit->price;
+                $lineGross = round($unitPrice * $qty, 2);
+
+                $itemDiscountType = isset($itemData['discount_type']) && $itemData['discount_type'] === 'fixed'
+                    ? 'fixed'
+                    : 'percent';
+                $itemDiscountValue = isset($itemData['discount_value'])
+                    ? max(0.0, (float) $itemData['discount_value'])
+                    : 0.0;
+
+                if ($itemDiscountType === 'percent' && $itemDiscountValue > 100.0) {
+                    throw new Exception("Discount percentage for '{$product->brand_name}' cannot exceed 100%.");
+                }
+                if ($itemDiscountType === 'fixed' && $itemDiscountValue > $lineGross) {
+                    throw new Exception(
+                        "Discount amount for '{$product->brand_name}' (₱" . number_format($itemDiscountValue, 2) . ') cannot exceed line subtotal (₱' . number_format($lineGross, 2) . ').'
+                    );
+                }
 
                 $neededBaseUnitsPerProduct[$product->id] = ($neededBaseUnitsPerProduct[$product->id] ?? 0)
                     + ($qty * $conversionFactor);
@@ -319,6 +338,8 @@ class PosController extends Controller
                     'quantity' => $qty,
                     'is_vatable' => (bool) $product->is_vatable,
                     'sc_pwd_discountable' => (bool) $product->sc_pwd_discountable,
+                    'item_discount_type' => $itemDiscountType,
+                    'item_discount_value' => $itemDiscountValue,
                 ];
             }
 
@@ -381,7 +402,7 @@ class PosController extends Controller
             ]);
 
             // Save items & execute FEFO inventory deduction
-            foreach ($resolvedItems as $line) {
+            foreach ($resolvedItems as $index => $line) {
                 $product = $line['product'];
                 $uom = $line['uom'];
 
@@ -434,6 +455,10 @@ class PosController extends Controller
                     ]);
                 }
 
+                $processedLine = $discountResult['items'][$index] ?? [];
+                $manualLineDiscount = round((float) ($processedLine['manual_discount_amount'] ?? 0.0), 2);
+                $itemTotalAmount = round(max(0.0, $itemSubtotal - $manualLineDiscount), 2);
+
                 TransactionItem::create([
                     'transaction_id' => $transaction->id,
                     'product_id' => $product->id,
@@ -444,8 +469,8 @@ class PosController extends Controller
                     'quantity_in_base_units' => $qtyInBaseUnits,
                     'unit_price' => $unitPrice,
                     'subtotal' => $itemSubtotal,
-                    'discount_amount' => 0.00, // Individual line discount if needed
-                    'total_amount' => $itemSubtotal,
+                    'discount_amount' => $manualLineDiscount,
+                    'total_amount' => $itemTotalAmount,
                     'is_vatable' => $product->is_vatable,
                     'sc_pwd_discountable' => $product->sc_pwd_discountable,
                 ]);
@@ -464,8 +489,9 @@ class PosController extends Controller
                 ]);
             }
 
-            // Log BIR Statutory discount if applicable
-            if ($discountType && $discountType->is_statutory && (float) $discountResult['discount_total'] > 0) {
+            // Log BIR Statutory discount if applicable (only statutory SC/PWD portion)
+            $statutoryDiscountAmount = (float) ($discountResult['statutory_discount_total'] ?? $discountResult['discount_total']);
+            if ($discountType && $discountType->is_statutory && $statutoryDiscountAmount > 0) {
                 StatutoryDiscountLog::create([
                     'discount_type_id' => $discountType->id,
                     'customer_name' => $validated['customer_name'] ?? 'Senior/PWD Customer',
@@ -474,7 +500,7 @@ class PosController extends Controller
                     'gross_amount' => $discountResult['gross_total'],
                     'vat_exempt_amount' => $discountResult['vat_exempt_sales'],
                     'vat_relief_amount' => $discountResult['vat_relief_amount'],
-                    'discount_amount' => $discountResult['discount_total'],
+                    'discount_amount' => $statutoryDiscountAmount,
                     'net_amount' => $totalAmount,
                     'cashier_name' => $user->name,
                     'cashier_id' => $user->id,
@@ -632,6 +658,16 @@ class PosController extends Controller
             $unitPrice = round((float) $productUnit->price, 2);
             $subtotal = round($unitPrice * $finalQty, 2);
 
+            $rawDiscountType = isset($raw['discount_type']) && $raw['discount_type'] === 'fixed'
+                ? 'fixed'
+                : 'percent';
+            $rawDiscountValue = isset($raw['discount_value'])
+                ? max(0.0, (float) $raw['discount_value'])
+                : 0.0;
+            $clampedDiscountValue = $rawDiscountType === 'percent'
+                ? min(100.0, $rawDiscountValue)
+                : min($subtotal, $rawDiscountValue);
+
             $hydratedItems[] = [
                 'cart_id' => "{$product->id}-{$productUnit->unit_of_measure_id}",
                 'product_id' => $product->id,
@@ -642,6 +678,8 @@ class PosController extends Controller
                 'quantity' => $finalQty,
                 'unit_price' => $unitPrice,
                 'subtotal' => $subtotal,
+                'discount_type' => $rawDiscountType,
+                'discount_value' => round($clampedDiscountValue, 2),
                 'requires_prescription' => (bool) $product->requires_prescription,
                 'is_vatable' => (bool) $product->is_vatable,
                 'sc_pwd_discountable' => (bool) $product->sc_pwd_discountable,

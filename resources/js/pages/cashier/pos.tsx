@@ -40,6 +40,7 @@ import {
     SkinOutlined,
     CloseOutlined,
     LoadingOutlined,
+    TagOutlined,
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
@@ -92,6 +93,7 @@ export default function PosTerminal({
 
     // Active Cart
     const [cart, setCart] = useState<CartItem[]>([]);
+    const [editingDiscountCartId, setEditingDiscountCartId] = useState<string | null>(null);
 
     // Discount state
     const [selectedDiscountId, setSelectedDiscountId] = useState<number | null>(null);
@@ -330,6 +332,8 @@ export default function PosTerminal({
                     quantity: 1,
                     unit_price: unitPrice,
                     subtotal: unitPrice,
+                    discount_type: 'percent',
+                    discount_value: 0,
                     requires_prescription: Boolean(product.requires_prescription),
                     is_vatable: Boolean(product.is_vatable),
                     sc_pwd_discountable: Boolean(product.sc_pwd_discountable),
@@ -369,11 +373,21 @@ export default function PosTerminal({
                         const newQty = Number(item.quantity) + delta;
                         if (newQty <= 0) return null;
                         const unitPrice = Number(item.unit_price) || 0;
+                        const nextSubtotal = Math.round(newQty * unitPrice * 100) / 100;
+                        const discType = item.discount_type === 'fixed' ? 'fixed' : 'percent';
+                        const rawDiscVal = Math.max(0, Number(item.discount_value || 0));
+                        const clampedDiscVal =
+                            discType === 'percent'
+                                ? Math.min(100, rawDiscVal)
+                                : Math.min(nextSubtotal, rawDiscVal);
+
                         return {
                             ...item,
                             quantity: newQty,
                             unit_price: unitPrice,
-                            subtotal: Math.round(newQty * unitPrice * 100) / 100,
+                            subtotal: nextSubtotal,
+                            discount_type: discType,
+                            discount_value: clampedDiscVal,
                         };
                     }
                     return item;
@@ -382,14 +396,64 @@ export default function PosTerminal({
         });
     };
 
+    const computeItemManualDiscount = useCallback((item: CartItem): number => {
+        const lineGross = Number(item.subtotal) || 0;
+        const rawVal = Math.max(0, Number(item.discount_value || 0));
+        if (rawVal <= 0 || lineGross <= 0) return 0;
+
+        if (item.discount_type !== 'fixed') {
+            const pct = Math.min(100, rawVal);
+            return Math.round(lineGross * (pct / 100) * 100) / 100;
+        }
+
+        return Math.round(Math.min(lineGross, rawVal) * 100) / 100;
+    }, []);
+
+    const updateItemDiscount = (
+        cartId: string,
+        nextType: 'fixed' | 'percent',
+        nextValue: number,
+    ) => {
+        setCart((prev) =>
+            prev.map((item) => {
+                if (item.cart_id !== cartId) return item;
+                const lineGross = Number(item.subtotal) || 0;
+                const safeVal = Number.isFinite(nextValue) ? Math.max(0, nextValue) : 0;
+                const clamped =
+                    nextType === 'percent'
+                        ? Math.min(100, safeVal)
+                        : Math.min(lineGross, safeVal);
+
+                return {
+                    ...item,
+                    discount_type: nextType,
+                    discount_value: Math.round(clamped * 100) / 100,
+                };
+            }),
+        );
+    };
+
+    const clearItemDiscount = (cartId: string) => {
+        setCart((prev) =>
+            prev.map((item) =>
+                item.cart_id === cartId
+                    ? { ...item, discount_value: 0 }
+                    : item,
+            ),
+        );
+        setEditingDiscountCartId((prev) => (prev === cartId ? null : prev));
+    };
+
     // Remove item from cart
     const removeFromCart = (cartId: string) => {
         setCart((prev) => prev.filter((item) => item.cart_id !== cartId));
+        setEditingDiscountCartId((prev) => (prev === cartId ? null : prev));
     };
 
     // Clear entire cart
     const clearCart = () => {
         setCart([]);
+        setEditingDiscountCartId(null);
         setSelectedDiscountId(null);
         setCustomerDetails({ name: '', idNumber: '', bookletNumber: '' });
     };
@@ -399,22 +463,44 @@ export default function PosTerminal({
         return discountTypes.find((d) => d.id === selectedDiscountId) || null;
     }, [discountTypes, selectedDiscountId]);
 
-    // Live Statutory & Tax Calculations (Philippine Formula)
+    // Live Statutory, Per-Item & Tax Calculations (Philippine Formula)
     const calculation = useMemo(() => {
         let grossSubtotal = 0;
         let vatableSales = 0;
         let vatExemptSales = 0;
         let vatAmount = 0;
         let vatReliefAmount = 0;
-        let discountAmount = 0;
+        let itemDiscountAmount = 0;
+        let orderDiscountAmount = 0;
 
-        const isScPwd = currentDiscount && currentDiscount.is_statutory && Number(currentDiscount.percentage) > 0;
+        const isScPwd = Boolean(
+            currentDiscount &&
+                currentDiscount.is_statutory &&
+                Number(currentDiscount.percentage) > 0,
+        );
+        const orderPromoPct =
+            currentDiscount && !currentDiscount.is_statutory
+                ? Math.max(0, Number(currentDiscount.percentage) || 0)
+                : 0;
 
         for (const item of cart) {
             const lineSubtotal = Number(item.subtotal) || 0;
             grossSubtotal += lineSubtotal;
 
-            if (isScPwd && item.sc_pwd_discountable) {
+            const manualDisc = computeItemManualDiscount(item);
+
+            if (manualDisc > 0) {
+                const lineNet = Math.max(0, lineSubtotal - manualDisc);
+                itemDiscountAmount += manualDisc;
+
+                if (item.is_vatable) {
+                    const netOfVat = lineNet / 1.12;
+                    vatableSales += netOfVat;
+                    vatAmount += lineNet - netOfVat;
+                } else {
+                    vatExemptSales += lineNet;
+                }
+            } else if (isScPwd && item.sc_pwd_discountable && currentDiscount) {
                 // Statutory SC/PWD on medicines/medical supplies:
                 // 1. Strip 12% VAT
                 const netPrice = item.is_vatable ? lineSubtotal / 1.12 : lineSubtotal;
@@ -424,20 +510,28 @@ export default function PosTerminal({
 
                 vatExemptSales += netPrice;
                 vatReliefAmount += relief;
-                discountAmount += disc;
+                orderDiscountAmount += disc;
             } else {
-                // Regular calculation
+                const promoDisc =
+                    orderPromoPct > 0 ? lineSubtotal * (orderPromoPct / 100) : 0;
+                const lineNet = Math.max(0, lineSubtotal - promoDisc);
+                orderDiscountAmount += promoDisc;
+
                 if (item.is_vatable) {
-                    const netOfVat = lineSubtotal / 1.12;
+                    const netOfVat = lineNet / 1.12;
                     vatableSales += netOfVat;
-                    vatAmount += lineSubtotal - netOfVat;
+                    vatAmount += lineNet - netOfVat;
                 } else {
-                    vatExemptSales += lineSubtotal;
+                    vatExemptSales += lineNet;
                 }
             }
         }
 
-        const netTotal = Math.max(0, grossSubtotal - vatReliefAmount - discountAmount);
+        const discountAmount = itemDiscountAmount + orderDiscountAmount;
+        const netTotal = Math.max(
+            0,
+            grossSubtotal - vatReliefAmount - discountAmount,
+        );
 
         return {
             grossSubtotal: Math.round(grossSubtotal * 100) / 100,
@@ -445,10 +539,12 @@ export default function PosTerminal({
             vatExemptSales: Math.round(vatExemptSales * 100) / 100,
             vatAmount: Math.round(vatAmount * 100) / 100,
             vatReliefAmount: Math.round(vatReliefAmount * 100) / 100,
+            itemDiscountAmount: Math.round(itemDiscountAmount * 100) / 100,
+            orderDiscountAmount: Math.round(orderDiscountAmount * 100) / 100,
             discountAmount: Math.round(discountAmount * 100) / 100,
             netTotal: Math.round(netTotal * 100) / 100,
         };
-    }, [cart, currentDiscount]);
+    }, [cart, currentDiscount, computeItemManualDiscount]);
 
     // Check if cart contains any prescription items
     const hasPrescriptionItems = useMemo(() => {
@@ -533,6 +629,8 @@ export default function PosTerminal({
                 conversion_factor: i.conversion_factor,
                 quantity: i.quantity,
                 unit_price: i.unit_price,
+                discount_type: i.discount_type === 'fixed' ? 'fixed' : 'percent',
+                discount_value: Math.max(0, Number(i.discount_value || 0)),
             })),
             discount_type_id: selectedDiscountId,
             customer_name: customerDetails.name || null,
@@ -1025,69 +1123,236 @@ export default function PosTerminal({
                                 <p className="text-xs text-slate-400 m-0 mt-0.5">Scan a barcode or click a unit price button to add items.</p>
                             </div>
                         ) : (
-                            cart.map((item) => (
-                                <div
-                                    key={item.cart_id}
-                                    className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2.5"
-                                >
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-1.5">
-                                            <p className="font-extrabold text-slate-900 text-xs sm:text-sm m-0 truncate">
-                                                {item.product.brand_name}
-                                            </p>
-                                            {item.requires_prescription && (
-                                                <Tag color="red" className="text-[9px] font-bold m-0 px-1 py-0">Rx</Tag>
-                                            )}
-                                        </div>
-                                        <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-0.5">
-                                            <span className="font-mono text-emerald-700 font-bold">
-                                                ₱{Number(item.unit_price).toFixed(2)}
-                                            </span>
-                                            <span>/ {item.unit_of_measure?.name || 'Unit'}</span>
-                                            {Number(item.conversion_factor) > 1 && (
-                                                <span className="text-[11px] text-slate-500">
-                                                    ({item.conversion_factor} pcs)
+                            cart.map((item) => {
+                                const discType = item.discount_type === 'fixed' ? 'fixed' : 'percent';
+                                const discVal = Math.max(0, Number(item.discount_value || 0));
+                                const manualDisc = computeItemManualDiscount(item);
+                                const lineNet = Math.max(0, Number(item.subtotal) - manualDisc);
+                                const isEditingDisc = editingDiscountCartId === item.cart_id;
+
+                                return (
+                                    <div
+                                        key={item.cart_id}
+                                        className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2"
+                                    >
+                                        <div className="flex items-center justify-between gap-2.5">
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                    <p className="font-extrabold text-slate-900 text-xs sm:text-sm m-0 truncate">
+                                                        {item.product.brand_name}
+                                                    </p>
+                                                    {item.requires_prescription && (
+                                                        <Tag color="red" className="text-[9px] font-bold m-0 px-1 py-0">Rx</Tag>
+                                                    )}
+                                                </div>
+                                                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">
+                                                    <span className="font-mono text-emerald-700 font-bold">
+                                                        ₱{Number(item.unit_price).toFixed(2)}
+                                                    </span>
+                                                    <span>/ {item.unit_of_measure?.name || 'Unit'}</span>
+                                                    {Number(item.conversion_factor) > 1 && (
+                                                        <span className="text-[11px] text-slate-500">
+                                                            ({item.conversion_factor} pcs)
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="mt-1 flex items-center gap-1.5">
+                                                    {manualDisc > 0 ? (
+                                                        <div className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-800">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setEditingDiscountCartId(
+                                                                        isEditingDisc ? null : item.cart_id,
+                                                                    )
+                                                                }
+                                                                className="inline-flex items-center gap-1 cursor-pointer"
+                                                                title="Click to edit item discount"
+                                                            >
+                                                                <TagOutlined />
+                                                                <span>
+                                                                    {discType === 'percent'
+                                                                        ? `-${discVal}% (-₱${manualDisc.toFixed(2)})`
+                                                                        : `-₱${manualDisc.toFixed(2)}`}
+                                                                </span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => clearItemDiscount(item.cart_id)}
+                                                                className="ml-0.5 text-amber-700 hover:text-red-600 cursor-pointer"
+                                                                title="Remove item discount"
+                                                            >
+                                                                <CloseOutlined className="text-[9px]" />
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setEditingDiscountCartId(
+                                                                    isEditingDisc ? null : item.cart_id,
+                                                                )
+                                                            }
+                                                            className="inline-flex items-center gap-1 rounded-md border border-dashed border-slate-300 bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 hover:border-emerald-500 hover:text-emerald-700 transition-colors cursor-pointer"
+                                                        >
+                                                            <TagOutlined className="text-[10px]" />
+                                                            <span>+ Discount</span>
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            {/* Quantity Stepper */}
+                                            <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg p-0.5 shadow-2xs">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updateQuantity(item.cart_id, -1)}
+                                                    className="h-6 w-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs cursor-pointer"
+                                                >
+                                                    <MinusOutlined />
+                                                </button>
+                                                <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm w-7 text-center">
+                                                    {item.quantity}
                                                 </span>
-                                            )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updateQuantity(item.cart_id, 1)}
+                                                    className="h-6 w-6 rounded bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-700 flex items-center justify-center text-xs cursor-pointer"
+                                                >
+                                                    <PlusOutlined />
+                                                </button>
+                                            </div>
+
+                                            {/* Line Total */}
+                                            <div className="text-right shrink-0 min-w-[74px]">
+                                                {manualDisc > 0 ? (
+                                                    <>
+                                                        <p className="font-mono text-[10.5px] text-slate-400 line-through m-0 leading-tight">
+                                                            ₱{Number(item.subtotal).toFixed(2)}
+                                                        </p>
+                                                        <p className="font-mono font-extrabold text-emerald-700 text-xs sm:text-sm m-0 leading-tight">
+                                                            ₱{lineNet.toFixed(2)}
+                                                        </p>
+                                                    </>
+                                                ) : (
+                                                    <p className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm m-0">
+                                                        ₱{Number(item.subtotal).toFixed(2)}
+                                                    </p>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeFromCart(item.cart_id)}
+                                                    className="text-[11px] font-semibold text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                                                >
+                                                    Remove
+                                                </button>
+                                            </div>
                                         </div>
-                                    </div>
 
-                                    {/* Quantity Stepper */}
-                                    <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg p-0.5 shadow-2xs">
-                                        <button
-                                            type="button"
-                                            onClick={() => updateQuantity(item.cart_id, -1)}
-                                            className="h-6 w-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs cursor-pointer"
-                                        >
-                                            <MinusOutlined />
-                                        </button>
-                                        <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm w-7 text-center">
-                                            {item.quantity}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => updateQuantity(item.cart_id, 1)}
-                                            className="h-6 w-6 rounded bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-700 flex items-center justify-center text-xs cursor-pointer"
-                                        >
-                                            <PlusOutlined />
-                                        </button>
-                                    </div>
+                                        {/* Inline Per-Product Discount Editor */}
+                                        {isEditingDisc && (
+                                            <div className="rounded-lg border border-emerald-200 bg-white p-2 space-y-1.5">
+                                                <div className="flex items-center gap-1.5">
+                                                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold shrink-0">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                updateItemDiscount(item.cart_id, 'percent', discVal)
+                                                            }
+                                                            className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                                                discType === 'percent'
+                                                                    ? 'bg-emerald-600 text-white'
+                                                                    : 'text-slate-600 hover:text-slate-900'
+                                                            }`}
+                                                        >
+                                                            % Percent
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                updateItemDiscount(item.cart_id, 'fixed', discVal)
+                                                            }
+                                                            className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                                                discType === 'fixed'
+                                                                    ? 'bg-emerald-600 text-white'
+                                                                    : 'text-slate-600 hover:text-slate-900'
+                                                            }`}
+                                                        >
+                                                            ₱ Fixed
+                                                        </button>
+                                                    </div>
 
-                                    {/* Line Total */}
-                                    <div className="text-right shrink-0 min-w-[72px]">
-                                        <p className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm m-0">
-                                            ₱{Number(item.subtotal).toFixed(2)}
-                                        </p>
-                                        <button
-                                            type="button"
-                                            onClick={() => removeFromCart(item.cart_id)}
-                                            className="text-[11px] font-semibold text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
-                                        >
-                                            Remove
-                                        </button>
+                                                    <InputNumber
+                                                        size="small"
+                                                        min={0}
+                                                        max={discType === 'percent' ? 100 : Number(item.subtotal)}
+                                                        step={discType === 'percent' ? 1 : 1}
+                                                        precision={2}
+                                                        prefix={discType === 'fixed' ? '₱' : undefined}
+                                                        suffix={discType === 'percent' ? '%' : undefined}
+                                                        value={discVal}
+                                                        onChange={(val) =>
+                                                            updateItemDiscount(
+                                                                item.cart_id,
+                                                                discType,
+                                                                Number(val ?? 0),
+                                                            )
+                                                        }
+                                                        onPressEnter={() => setEditingDiscountCartId(null)}
+                                                        className="flex-1 font-mono font-bold"
+                                                        autoFocus
+                                                    />
+
+                                                    <Button
+                                                        size="small"
+                                                        type="primary"
+                                                        onClick={() => setEditingDiscountCartId(null)}
+                                                        className="bg-emerald-600 hover:bg-emerald-500 font-bold text-[11px]"
+                                                    >
+                                                        Done
+                                                    </Button>
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center justify-between gap-1">
+                                                    <div className="flex flex-wrap items-center gap-1">
+                                                        {(discType === 'percent'
+                                                            ? [5, 10, 15, 20, 50]
+                                                            : [5, 10, 20, 50, 100].filter(
+                                                                  (amt) => amt <= Number(item.subtotal),
+                                                              )
+                                                        ).map((preset) => (
+                                                            <button
+                                                                key={preset}
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    updateItemDiscount(
+                                                                        item.cart_id,
+                                                                        discType,
+                                                                        preset,
+                                                                    )
+                                                                }
+                                                                className="rounded border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 cursor-pointer"
+                                                            >
+                                                                {discType === 'percent' ? `${preset}%` : `₱${preset}`}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+
+                                                    {discVal > 0 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => clearItemDiscount(item.cart_id)}
+                                                            className="text-[10.5px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                                                        >
+                                                            Clear
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
-                                </div>
-                            ))
+                                );
+                            })
                         )}
                     </div>
 
@@ -1136,6 +1401,13 @@ export default function PosTerminal({
                                 <span className="font-mono font-semibold text-slate-800">₱{calculation.grossSubtotal.toFixed(2)}</span>
                             </div>
 
+                            {calculation.itemDiscountAmount > 0 && (
+                                <div className="flex justify-between text-amber-700 font-bold">
+                                    <span>Less Item Discount(s):</span>
+                                    <span className="font-mono">-₱{calculation.itemDiscountAmount.toFixed(2)}</span>
+                                </div>
+                            )}
+
                             {calculation.vatReliefAmount > 0 && (
                                 <div className="flex justify-between text-blue-600 font-semibold">
                                     <span>Less 12% VAT Exemption:</span>
@@ -1143,10 +1415,14 @@ export default function PosTerminal({
                                 </div>
                             )}
 
-                            {calculation.discountAmount > 0 && (
+                            {calculation.orderDiscountAmount > 0 && (
                                 <div className="flex justify-between text-emerald-700 font-bold">
-                                    <span>Less 20% SC/PWD Discount:</span>
-                                    <span className="font-mono">-₱{calculation.discountAmount.toFixed(2)}</span>
+                                    <span>
+                                        {currentDiscount?.is_statutory
+                                            ? 'Less 20% SC/PWD Discount:'
+                                            : `Less ${currentDiscount?.name || 'Promo'} Discount:`}
+                                    </span>
+                                    <span className="font-mono">-₱{calculation.orderDiscountAmount.toFixed(2)}</span>
                                 </div>
                             )}
 
@@ -1226,9 +1502,13 @@ export default function PosTerminal({
                             ₱{calculation.netTotal.toFixed(2)}
                         </p>
                     </div>
-                    {currentDiscount && (
+                    {(currentDiscount || calculation.discountAmount > 0) && (
                         <div className="text-right">
-                            <Tag color="purple" className="font-bold m-0">{currentDiscount.name}</Tag>
+                            {currentDiscount ? (
+                                <Tag color="purple" className="font-bold m-0">{currentDiscount.name}</Tag>
+                            ) : (
+                                <Tag color="gold" className="font-bold m-0">Item Discount Applied</Tag>
+                            )}
                             <p className="text-[11px] text-slate-500 m-0 mt-0.5">
                                 Total Savings: ₱{(calculation.vatReliefAmount + calculation.discountAmount).toFixed(2)}
                             </p>
