@@ -14,6 +14,7 @@ import { useBusinessSettings } from '@/hooks/use-business-settings';
 import { buildTestSlipEscPos, type CashDrawerPin } from '@/lib/escpos-58mm';
 import {
     connectQz,
+    downloadQzCertificate,
     getDefaultQzPrinter,
     getSavedBaudRate,
     getSavedConnectionType,
@@ -64,6 +65,7 @@ export default function QzPrinterModal({
     const [loadingDevices, setLoadingDevices] = useState<boolean>(false);
     const [testingPrint, setTestingPrint] = useState<boolean>(false);
     const [testingDrawer, setTestingDrawer] = useState<boolean>(false);
+    const [downloadingCert, setDownloadingCert] = useState<boolean>(false);
     const [printers, setPrinters] = useState<string[]>([]);
     const [serialPorts, setSerialPorts] = useState<string[]>([]);
 
@@ -222,6 +224,24 @@ export default function QzPrinterModal({
             );
         } finally {
             setTestingDrawer(false);
+        }
+    };
+
+    const handleDownloadCertificate = async () => {
+        setDownloadingCert(true);
+        try {
+            await downloadQzCertificate();
+            message.success(
+                'Downloaded override.crt — copy it to C:\\Program Files\\QZ Tray\\override.crt and restart QZ Tray.',
+            );
+        } catch (err: unknown) {
+            message.error(
+                err instanceof Error
+                    ? err.message
+                    : 'Failed to download QZ Tray certificate.',
+            );
+        } finally {
+            setDownloadingCert(false);
         }
     };
 
@@ -514,15 +534,15 @@ export default function QzPrinterModal({
                                 <strong>Allow</strong> once.
                             </p>
                         </div>
-                        <a href="/qz/certificate/download" className="shrink-0">
-                            <Button
-                                size="small"
-                                icon={<DownloadOutlined />}
-                                className="font-semibold"
-                            >
-                                .crt
-                            </Button>
-                        </a>
+                        <Button
+                            size="small"
+                            icon={<DownloadOutlined />}
+                            loading={downloadingCert}
+                            onClick={() => void handleDownloadCertificate()}
+                            className="shrink-0 font-semibold"
+                        >
+                            override.crt
+                        </Button>
                     </div>
                 </div>
 

@@ -31,12 +31,54 @@ function notifySettingsChanged(): void {
     }
 }
 
+function resolveQzUrl(
+    endpoint: '/qz/certificate' | '/qz/certificate/download' | '/qz/sign',
+): string {
+    if (typeof window === 'undefined') return endpoint;
+    const match = window.location.pathname.match(
+        /^(.*?)(?:\/(?:cashier|admin|settings|dashboard)(?:\/|$))/,
+    );
+    const basePrefix = match?.[1] ?? '';
+    return `${basePrefix}${endpoint}`;
+}
+
+export async function downloadQzCertificate(): Promise<void> {
+    const res = await fetch(resolveQzUrl('/qz/certificate'), {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'text/plain' },
+    });
+
+    if (!res.ok) {
+        throw new Error(
+            `Unable to download QZ certificate (HTTP ${res.status}).`,
+        );
+    }
+
+    const certPem = (await res.text()).trim();
+    if (!certPem.includes('-----BEGIN CERTIFICATE-----')) {
+        throw new Error('Server did not return a valid PEM X.509 certificate.');
+    }
+
+    const blob = new Blob([`${certPem}\n`], {
+        type: 'application/x-x509-ca-cert',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'override.crt';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+}
+
 function ensureQzSecurity(): void {
     if (securityConfigured || typeof window === 'undefined') return;
     securityConfigured = true;
 
     qz.security.setCertificatePromise((resolve) => {
-        fetch('/qz/certificate', {
+        fetch(resolveQzUrl('/qz/certificate'), {
             method: 'GET',
             credentials: 'same-origin',
             headers: { Accept: 'text/plain' },
@@ -55,7 +97,7 @@ function ensureQzSecurity(): void {
     qz.security.setSignatureAlgorithm('SHA512');
 
     qz.security.setSignaturePromise((toSign: string) => (resolve) => {
-        fetch('/qz/sign', {
+        fetch(resolveQzUrl('/qz/sign'), {
             method: 'POST',
             credentials: 'same-origin',
             headers: {

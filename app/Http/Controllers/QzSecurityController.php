@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\File;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class QzSecurityController extends Controller
 {
@@ -16,6 +16,13 @@ class QzSecurityController extends Controller
     {
         ['cert' => $cert] = $this->ensureKeyPair();
 
+        if ($cert === '') {
+            return response('Unable to generate QZ Tray certificate via OpenSSL.', 500, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Cache-Control' => 'no-store',
+            ]);
+        }
+
         return response($cert, 200, [
             'Content-Type' => 'text/plain; charset=UTF-8',
             'Cache-Control' => 'no-store',
@@ -23,16 +30,24 @@ class QzSecurityController extends Controller
     }
 
     /**
-     * Download the `.crt` file for one-time import into QZ Tray -> Advanced -> Site Manager.
+     * Download `override.crt` for one-time installation into QZ Tray.
      */
-    public function downloadCertificate(): StreamedResponse
+    public function downloadCertificate(): Response
     {
         ['cert' => $cert] = $this->ensureKeyPair();
 
-        return response()->streamDownload(function () use ($cert): void {
-            echo $cert;
-        }, 'sampos-qz-certificate.crt', [
+        if ($cert === '') {
+            return response('Unable to generate QZ Tray certificate via OpenSSL.', 500, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Cache-Control' => 'no-store',
+            ]);
+        }
+
+        return response($cert, 200, [
             'Content-Type' => 'application/x-x509-ca-cert',
+            'Content-Disposition' => 'attachment; filename="override.crt"',
+            'Content-Length' => (string) strlen($cert),
+            'Cache-Control' => 'no-store',
         ]);
     }
 
@@ -70,42 +85,62 @@ class QzSecurityController extends Controller
     }
 
     /**
-     * Ensure a persistent self-signed X.509 certificate + RSA-2048 private key exist.
+     * Ensure a persistent self-signed X.509 v3 CA certificate + RSA-2048 private key exist.
      *
      * @return array{cert: string, key: string}
      */
     private function ensureKeyPair(): array
     {
-        $dir = storage_path('app/qz');
-        $certPath = $dir.DIRECTORY_SEPARATOR.'sampos-qz.crt';
-        $keyPath = $dir.DIRECTORY_SEPARATOR.'sampos-qz.key';
+        $configuredCert = $this->decodePemSetting(config('services.qz.certificate'));
+        $configuredKey = $this->decodePemSetting(config('services.qz.private_key'));
 
-        if (File::exists($certPath) && File::exists($keyPath)) {
+        if (
+            str_contains($configuredCert, 'BEGIN CERTIFICATE') &&
+            str_contains($configuredKey, 'PRIVATE KEY')
+        ) {
             return [
-                'cert' => (string) File::get($certPath),
-                'key' => (string) File::get($keyPath),
+                'cert' => $configuredCert,
+                'key' => $configuredKey,
             ];
         }
 
-        File::ensureDirectoryExists($dir);
-        $gitignorePath = $dir.DIRECTORY_SEPARATOR.'.gitignore';
-        if (! File::exists($gitignorePath)) {
-            File::put($gitignorePath, "*\n!.gitignore\n");
+        $dir = $this->resolveWritableQzDirectory();
+        $certPath = $dir.DIRECTORY_SEPARATOR.'sampos-qz.crt';
+        $overridePath = $dir.DIRECTORY_SEPARATOR.'override.crt';
+        $keyPath = $dir.DIRECTORY_SEPARATOR.'sampos-qz.key';
+
+        if (File::exists($certPath) && File::exists($keyPath)) {
+            $cert = (string) File::get($certPath);
+            $key = (string) File::get($keyPath);
+
+            if ($cert !== '' && $key !== '') {
+                if (! File::exists($overridePath)) {
+                    @file_put_contents($overridePath, $cert);
+                }
+
+                return [
+                    'cert' => $cert,
+                    'key' => $key,
+                ];
+            }
         }
+
+        $opensslCnf = $this->ensureOpenSslConfigFile($dir);
 
         $options = [
             'private_key_bits' => 2048,
             'private_key_type' => OPENSSL_KEYTYPE_RSA,
             'digest_alg' => 'sha512',
+            'x509_extensions' => 'v3_ca',
+            'config' => $opensslCnf,
         ];
 
-        $opensslCnf = $this->resolveOpenSslConfigPath();
-        if ($opensslCnf !== null) {
-            $options['config'] = $opensslCnf;
-        }
+        $this->drainOpenSslErrors();
 
         $privKey = @openssl_pkey_new($options);
         if (! $privKey) {
+            $this->drainOpenSslErrors();
+
             return ['cert' => '', 'key' => ''];
         }
 
@@ -120,11 +155,15 @@ class QzSecurityController extends Controller
 
         $csr = @openssl_csr_new($dn, $privKey, $options);
         if (! $csr) {
+            $this->drainOpenSslErrors();
+
             return ['cert' => '', 'key' => ''];
         }
 
         $x509 = @openssl_csr_sign($csr, null, $privKey, 3650, $options);
         if (! $x509) {
+            $this->drainOpenSslErrors();
+
             return ['cert' => '', 'key' => ''];
         }
 
@@ -132,10 +171,12 @@ class QzSecurityController extends Controller
         $keyOut = '';
         @openssl_x509_export($x509, $certOut);
         @openssl_pkey_export($privKey, $keyOut, null, $options);
+        $this->drainOpenSslErrors();
 
         if ($certOut !== '' && $keyOut !== '') {
-            File::put($certPath, $certOut);
-            File::put($keyPath, $keyOut);
+            @file_put_contents($certPath, $certOut);
+            @file_put_contents($overridePath, $certOut);
+            @file_put_contents($keyPath, $keyOut);
         }
 
         return [
@@ -144,22 +185,92 @@ class QzSecurityController extends Controller
         ];
     }
 
-    private function resolveOpenSslConfigPath(): ?string
+    private function resolveWritableQzDirectory(): string
     {
-        $phpDir = dirname(PHP_BINARY);
-        $candidates = array_filter([
-            getenv('OPENSSL_CONF') ?: null,
-            $phpDir.DIRECTORY_SEPARATOR.'extras'.DIRECTORY_SEPARATOR.'ssl'.DIRECTORY_SEPARATOR.'openssl.cnf',
-            $phpDir.DIRECTORY_SEPARATOR.'openssl.cnf',
-            'C:\\php\\extras\\ssl\\openssl.cnf',
-        ]);
+        $primary = storage_path('app/qz');
 
-        foreach ($candidates as $path) {
-            if (is_string($path) && is_file($path)) {
-                return $path;
+        try {
+            File::ensureDirectoryExists($primary);
+            $gitignorePath = $primary.DIRECTORY_SEPARATOR.'.gitignore';
+            if (! File::exists($gitignorePath)) {
+                File::put($gitignorePath, "*\n!.gitignore\n");
             }
+
+            if (is_writable($primary)) {
+                return $primary;
+            }
+        } catch (Throwable) {
+            // Fall through to system temp directory if storage is read-only.
         }
 
-        return null;
+        $fallback = sys_get_temp_dir().DIRECTORY_SEPARATOR.'sampos-qz';
+        if (! is_dir($fallback)) {
+            @mkdir($fallback, 0755, true);
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * Write a self-contained OpenSSL configuration with X.509 v3 CA extensions
+     * required by QZ Tray (`override.crt` trust anchor) so certificate generation
+     * succeeds even when Windows/Apache/Docker lacks a system `openssl.cnf`.
+     */
+    private function ensureOpenSslConfigFile(string $dir): string
+    {
+        $cnfPath = $dir.DIRECTORY_SEPARATOR.'openssl.cnf';
+
+        if (! is_file($cnfPath)) {
+            $contents = implode("\n", [
+                '[ req ]',
+                'default_bits = 2048',
+                'default_md = sha512',
+                'distinguished_name = req_distinguished_name',
+                'x509_extensions = v3_ca',
+                'prompt = no',
+                '',
+                '[ req_distinguished_name ]',
+                'C = PH',
+                'ST = Lanao del Norte',
+                'L = Lala',
+                'O = SamPOS',
+                'OU = POS Thermal Printing',
+                'CN = SamPOS Local QZ Bridge',
+                '',
+                '[ v3_ca ]',
+                'subjectKeyIdentifier = hash',
+                'authorityKeyIdentifier = keyid:always,issuer',
+                'basicConstraints = critical, CA:TRUE',
+                'keyUsage = critical, digitalSignature, keyEncipherment, cRLSign, keyCertSign',
+                '',
+            ]);
+
+            @file_put_contents($cnfPath, $contents);
+        }
+
+        return $cnfPath;
+    }
+
+    private function decodePemSetting(mixed $raw): string
+    {
+        if (! is_string($raw) || trim($raw) === '') {
+            return '';
+        }
+
+        $trimmed = trim($raw);
+        if (str_contains($trimmed, '-----BEGIN ')) {
+            return str_replace('\\n', "\n", $trimmed);
+        }
+
+        $decoded = base64_decode($trimmed, true);
+
+        return is_string($decoded) ? trim($decoded) : '';
+    }
+
+    private function drainOpenSslErrors(): void
+    {
+        while (openssl_error_string() !== false) {
+            // Clear OpenSSL thread error queue.
+        }
     }
 }
