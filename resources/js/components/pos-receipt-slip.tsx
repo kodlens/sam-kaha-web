@@ -36,7 +36,9 @@ export default function PosReceiptSlip({
     kickDrawerOnPrint = false,
     allowDiscountToggle = false,
 }: PosReceiptSlipProps) {
-    const [showDiscounts, setShowDiscounts] = useState(true);
+    // When the toggle is offered (cashier side), discounts are hidden by default.
+    // Without the toggle (e.g. admin reports), discounts always show.
+    const [showDiscounts, setShowDiscounts] = useState(!allowDiscountToggle);
     const receiptRef = useRef<HTMLDivElement>(null);
     const printButtonRef = useRef<HTMLButtonElement>(null);
     const [isPrinting, setIsPrinting] = useState(false);
@@ -272,10 +274,15 @@ export default function PosReceiptSlip({
             <ThermalPrintStyles />
 
             {/* Discount visibility toggle (cashier only) */}
-            {allowDiscountToggle && hasAnyDiscount && (
+            {allowDiscountToggle && (
                 <div className="no-print mb-2 flex w-full items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs">
                     <span className="font-semibold text-slate-700">
                         Show discount on receipt
+                        {!hasAnyDiscount && (
+                            <span className="ml-1 font-normal text-slate-400">
+                                (no discount on this sale)
+                            </span>
+                        )}
                     </span>
                     <Switch
                         size="small"
