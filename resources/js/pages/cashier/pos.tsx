@@ -94,6 +94,9 @@ export default function PosTerminal({
     // Active Cart
     const [cart, setCart] = useState<CartItem[]>([]);
     const [editingDiscountCartId, setEditingDiscountCartId] = useState<string | null>(null);
+    const [orderDiscountType, setOrderDiscountType] = useState<'percent' | 'fixed'>('percent');
+    const [orderDiscountValue, setOrderDiscountValue] = useState<number>(0);
+    const [isOrderDiscountOpen, setIsOrderDiscountOpen] = useState<boolean>(false);
 
     // Discount state
     const [selectedDiscountId, setSelectedDiscountId] = useState<number | null>(null);
@@ -454,6 +457,9 @@ export default function PosTerminal({
     const clearCart = () => {
         setCart([]);
         setEditingDiscountCartId(null);
+        setOrderDiscountType('percent');
+        setOrderDiscountValue(0);
+        setIsOrderDiscountOpen(false);
         setSelectedDiscountId(null);
         setCustomerDetails({ name: '', idNumber: '', bookletNumber: '' });
     };
@@ -463,15 +469,13 @@ export default function PosTerminal({
         return discountTypes.find((d) => d.id === selectedDiscountId) || null;
     }, [discountTypes, selectedDiscountId]);
 
-    // Live Statutory, Per-Item & Tax Calculations (Philippine Formula)
+    // Live Statutory, Per-Item, All-Items & Tax Calculations (Philippine Formula)
     const calculation = useMemo(() => {
         let grossSubtotal = 0;
-        let vatableSales = 0;
-        let vatExemptSales = 0;
-        let vatAmount = 0;
         let vatReliefAmount = 0;
         let itemDiscountAmount = 0;
-        let orderDiscountAmount = 0;
+        let statutoryOrPromoDiscountAmount = 0;
+        let orderEligibleBase = 0;
 
         const isScPwd = Boolean(
             currentDiscount &&
@@ -483,6 +487,13 @@ export default function PosTerminal({
                 ? Math.max(0, Number(currentDiscount.percentage) || 0)
                 : 0;
 
+        const stagedLines: {
+            mode: 'statutory' | 'eligible';
+            isVatable: boolean;
+            vatExemptStatutory: number;
+            netBeforeOrderDisc: number;
+        }[] = [];
+
         for (const item of cart) {
             const lineSubtotal = Number(item.subtotal) || 0;
             grossSubtotal += lineSubtotal;
@@ -492,42 +503,101 @@ export default function PosTerminal({
             if (manualDisc > 0) {
                 const lineNet = Math.max(0, lineSubtotal - manualDisc);
                 itemDiscountAmount += manualDisc;
-
-                if (item.is_vatable) {
-                    const netOfVat = lineNet / 1.12;
-                    vatableSales += netOfVat;
-                    vatAmount += lineNet - netOfVat;
-                } else {
-                    vatExemptSales += lineNet;
-                }
+                orderEligibleBase += lineNet;
+                stagedLines.push({
+                    mode: 'eligible',
+                    isVatable: item.is_vatable,
+                    vatExemptStatutory: 0,
+                    netBeforeOrderDisc: lineNet,
+                });
             } else if (isScPwd && item.sc_pwd_discountable && currentDiscount) {
-                // Statutory SC/PWD on medicines/medical supplies:
-                // 1. Strip 12% VAT
                 const netPrice = item.is_vatable ? lineSubtotal / 1.12 : lineSubtotal;
                 const relief = item.is_vatable ? lineSubtotal - netPrice : 0;
-                // 2. Apply 20% discount on net price
                 const disc = netPrice * (Number(currentDiscount.percentage) / 100);
 
-                vatExemptSales += netPrice;
                 vatReliefAmount += relief;
-                orderDiscountAmount += disc;
+                statutoryOrPromoDiscountAmount += disc;
+                stagedLines.push({
+                    mode: 'statutory',
+                    isVatable: item.is_vatable,
+                    vatExemptStatutory: netPrice,
+                    netBeforeOrderDisc: netPrice - disc,
+                });
             } else {
                 const promoDisc =
                     orderPromoPct > 0 ? lineSubtotal * (orderPromoPct / 100) : 0;
                 const lineNet = Math.max(0, lineSubtotal - promoDisc);
-                orderDiscountAmount += promoDisc;
-
-                if (item.is_vatable) {
-                    const netOfVat = lineNet / 1.12;
-                    vatableSales += netOfVat;
-                    vatAmount += lineNet - netOfVat;
-                } else {
-                    vatExemptSales += lineNet;
-                }
+                statutoryOrPromoDiscountAmount += promoDisc;
+                orderEligibleBase += lineNet;
+                stagedLines.push({
+                    mode: 'eligible',
+                    isVatable: item.is_vatable,
+                    vatExemptStatutory: 0,
+                    netBeforeOrderDisc: lineNet,
+                });
             }
         }
 
-        const discountAmount = itemDiscountAmount + orderDiscountAmount;
+        const safeOrderDiscVal = Math.max(0, Number(orderDiscountValue) || 0);
+        let allItemsDiscountAmount = 0;
+        if (safeOrderDiscVal > 0 && orderEligibleBase > 0) {
+            if (orderDiscountType === 'fixed') {
+                allItemsDiscountAmount =
+                    Math.round(Math.min(orderEligibleBase, safeOrderDiscVal) * 100) / 100;
+            } else {
+                const clampedPct = Math.min(100, safeOrderDiscVal);
+                allItemsDiscountAmount =
+                    Math.round(orderEligibleBase * (clampedPct / 100) * 100) / 100;
+            }
+        }
+
+        let vatableSales = 0;
+        let vatExemptSales = 0;
+        let vatAmount = 0;
+        let remainingAllItemsDisc = allItemsDiscountAmount;
+
+        const eligibleIndices = stagedLines
+            .map((l, idx) => (l.mode === 'eligible' && l.netBeforeOrderDisc > 0 ? idx : -1))
+            .filter((idx) => idx >= 0);
+        const lastEligibleIdx =
+            eligibleIndices.length > 0 ? eligibleIndices[eligibleIndices.length - 1] : -1;
+
+        stagedLines.forEach((line, idx) => {
+            if (line.mode === 'statutory') {
+                vatExemptSales += line.vatExemptStatutory;
+                return;
+            }
+
+            let orderShare = 0;
+            if (allItemsDiscountAmount > 0 && orderEligibleBase > 0 && line.netBeforeOrderDisc > 0) {
+                if (idx === lastEligibleIdx) {
+                    orderShare = Math.min(
+                        line.netBeforeOrderDisc,
+                        Math.max(0, remainingAllItemsDisc),
+                    );
+                } else {
+                    const ratio = line.netBeforeOrderDisc / orderEligibleBase;
+                    orderShare = Math.min(
+                        line.netBeforeOrderDisc,
+                        Math.round(allItemsDiscountAmount * ratio * 100) / 100,
+                    );
+                    remainingAllItemsDisc =
+                        Math.round((remainingAllItemsDisc - orderShare) * 100) / 100;
+                }
+            }
+
+            const finalLineNet = Math.max(0, line.netBeforeOrderDisc - orderShare);
+            if (line.isVatable) {
+                const netOfVat = finalLineNet / 1.12;
+                vatableSales += netOfVat;
+                vatAmount += finalLineNet - netOfVat;
+            } else {
+                vatExemptSales += finalLineNet;
+            }
+        });
+
+        const discountAmount =
+            itemDiscountAmount + statutoryOrPromoDiscountAmount + allItemsDiscountAmount;
         const netTotal = Math.max(
             0,
             grossSubtotal - vatReliefAmount - discountAmount,
@@ -535,16 +605,24 @@ export default function PosTerminal({
 
         return {
             grossSubtotal: Math.round(grossSubtotal * 100) / 100,
+            orderEligibleBase: Math.round(orderEligibleBase * 100) / 100,
             vatableSales: Math.round(vatableSales * 100) / 100,
             vatExemptSales: Math.round(vatExemptSales * 100) / 100,
             vatAmount: Math.round(vatAmount * 100) / 100,
             vatReliefAmount: Math.round(vatReliefAmount * 100) / 100,
             itemDiscountAmount: Math.round(itemDiscountAmount * 100) / 100,
-            orderDiscountAmount: Math.round(orderDiscountAmount * 100) / 100,
+            allItemsDiscountAmount: Math.round(allItemsDiscountAmount * 100) / 100,
+            orderDiscountAmount: Math.round(statutoryOrPromoDiscountAmount * 100) / 100,
             discountAmount: Math.round(discountAmount * 100) / 100,
             netTotal: Math.round(netTotal * 100) / 100,
         };
-    }, [cart, currentDiscount, computeItemManualDiscount]);
+    }, [
+        cart,
+        currentDiscount,
+        computeItemManualDiscount,
+        orderDiscountType,
+        orderDiscountValue,
+    ]);
 
     // Check if cart contains any prescription items
     const hasPrescriptionItems = useMemo(() => {
@@ -632,6 +710,8 @@ export default function PosTerminal({
                 discount_type: i.discount_type === 'fixed' ? 'fixed' : 'percent',
                 discount_value: Math.max(0, Number(i.discount_value || 0)),
             })),
+            order_discount_type: orderDiscountType,
+            order_discount_value: Math.max(0, Number(orderDiscountValue || 0)),
             discount_type_id: selectedDiscountId,
             customer_name: customerDetails.name || null,
             customer_id_number: customerDetails.idNumber || null,
@@ -694,6 +774,8 @@ export default function PosTerminal({
             {
                 cart_reference: values.cart_reference || `Held Cart (${cart.length} items)`,
                 cart_data: cart,
+                order_discount_type: orderDiscountType,
+                order_discount_value: Math.max(0, Number(orderDiscountValue || 0)),
             },
             {
                 onSuccess: () => {
@@ -733,6 +815,16 @@ export default function PosTerminal({
             const warnings: string[] = Array.isArray(data.warnings) ? data.warnings : [];
 
             setCart(recalledItems);
+            if (data.order_discount && Number(data.order_discount.value) > 0) {
+                setOrderDiscountType(
+                    data.order_discount.type === 'fixed' ? 'fixed' : 'percent',
+                );
+                setOrderDiscountValue(Number(data.order_discount.value) || 0);
+            } else {
+                setOrderDiscountType('percent');
+                setOrderDiscountValue(0);
+            }
+            setIsOrderDiscountOpen(false);
             setIsHeldCartsDrawerOpen(false);
             router.reload({ only: ['heldCarts'] });
 
@@ -1358,6 +1450,182 @@ export default function PosTerminal({
 
                     {/* DISCOUNT & TOTALS FOOTER */}
                     <div className="pt-2.5 border-t border-slate-200 space-y-2 shrink-0">
+                        {/* All-Items Discount (% Default / ₱ Price) */}
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2 space-y-1.5">
+                            {calculation.allItemsDiscountAmount > 0 && !isOrderDiscountOpen ? (
+                                <div className="flex items-center justify-between w-full text-xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsOrderDiscountOpen(true)}
+                                        className="flex items-center gap-1.5 text-amber-900 font-bold cursor-pointer"
+                                        title="Click to edit all-items discount"
+                                    >
+                                        <TagOutlined className="text-amber-600" />
+                                        <span>
+                                            All-Items Discount:{' '}
+                                            {orderDiscountType === 'percent'
+                                                ? `-${orderDiscountValue}% (-₱${calculation.allItemsDiscountAmount.toFixed(2)})`
+                                                : `-₱${calculation.allItemsDiscountAmount.toFixed(2)}`}
+                                        </span>
+                                    </button>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsOrderDiscountOpen(true)}
+                                            className="text-xs text-amber-700 hover:text-amber-900 font-semibold cursor-pointer"
+                                        >
+                                            Edit
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOrderDiscountValue(0);
+                                                setOrderDiscountType('percent');
+                                                setIsOrderDiscountOpen(false);
+                                            }}
+                                            className="text-xs text-red-600 hover:text-red-700 font-bold cursor-pointer"
+                                        >
+                                            Remove
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : !isOrderDiscountOpen ? (
+                                <Button
+                                    type="dashed"
+                                    size="small"
+                                    icon={<TagOutlined />}
+                                    disabled={cart.length === 0}
+                                    onClick={() => setIsOrderDiscountOpen(true)}
+                                    className="w-full bg-white border-amber-300 text-amber-800 hover:text-amber-950 hover:border-amber-500 font-bold text-xs h-7"
+                                >
+                                    Apply Discount to All Items (% or ₱ Price)
+                                </Button>
+                            ) : (
+                                <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between text-[11px] font-bold text-amber-900">
+                                        <span className="flex items-center gap-1">
+                                            <TagOutlined className="text-amber-600" />
+                                            <span>Discount All Items</span>
+                                        </span>
+                                        {calculation.allItemsDiscountAmount > 0 && (
+                                            <span className="font-mono text-emerald-700">
+                                                -₱{calculation.allItemsDiscountAmount.toFixed(2)}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setOrderDiscountType('percent');
+                                                    setOrderDiscountValue((prev) =>
+                                                        Math.min(100, Math.max(0, prev)),
+                                                    );
+                                                }}
+                                                className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                                    orderDiscountType === 'percent'
+                                                        ? 'bg-emerald-600 text-white'
+                                                        : 'text-slate-600 hover:text-slate-900'
+                                                }`}
+                                            >
+                                                % Percent
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setOrderDiscountType('fixed');
+                                                    setOrderDiscountValue((prev) =>
+                                                        Math.min(
+                                                            calculation.orderEligibleBase,
+                                                            Math.max(0, prev),
+                                                        ),
+                                                    );
+                                                }}
+                                                className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                                    orderDiscountType === 'fixed'
+                                                        ? 'bg-emerald-600 text-white'
+                                                        : 'text-slate-600 hover:text-slate-900'
+                                                }`}
+                                            >
+                                                ₱ Price
+                                            </button>
+                                        </div>
+
+                                        <InputNumber
+                                            size="small"
+                                            min={0}
+                                            max={
+                                                orderDiscountType === 'percent'
+                                                    ? 100
+                                                    : calculation.orderEligibleBase
+                                            }
+                                            step={1}
+                                            precision={2}
+                                            prefix={orderDiscountType === 'fixed' ? '₱' : undefined}
+                                            suffix={orderDiscountType === 'percent' ? '%' : undefined}
+                                            value={orderDiscountValue}
+                                            onChange={(val) => {
+                                                const raw = Math.max(0, Number(val ?? 0));
+                                                const clamped =
+                                                    orderDiscountType === 'percent'
+                                                        ? Math.min(100, raw)
+                                                        : Math.min(calculation.orderEligibleBase, raw);
+                                                setOrderDiscountValue(Math.round(clamped * 100) / 100);
+                                            }}
+                                            onPressEnter={() => setIsOrderDiscountOpen(false)}
+                                            className="flex-1 font-mono font-bold"
+                                            autoFocus
+                                        />
+
+                                        <Button
+                                            size="small"
+                                            type="primary"
+                                            onClick={() => setIsOrderDiscountOpen(false)}
+                                            className="bg-emerald-600 hover:bg-emerald-500 font-bold text-[11px]"
+                                        >
+                                            Done
+                                        </Button>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-1">
+                                        <div className="flex flex-wrap items-center gap-1">
+                                            {(orderDiscountType === 'percent'
+                                                ? [5, 10, 15, 20, 50]
+                                                : [5, 10, 20, 50, 100, 200].filter(
+                                                      (amt) => amt <= calculation.orderEligibleBase,
+                                                  )
+                                            ).map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    onClick={() => setOrderDiscountValue(preset)}
+                                                    className="rounded border border-amber-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 cursor-pointer"
+                                                >
+                                                    {orderDiscountType === 'percent'
+                                                        ? `${preset}%`
+                                                        : `₱${preset}`}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOrderDiscountValue(0);
+                                                setOrderDiscountType('percent');
+                                                setIsOrderDiscountOpen(false);
+                                            }}
+                                            className="text-[10.5px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
                         {/* Senior / PWD Discount Button or Applied Tag */}
                         <div className="flex items-center justify-between bg-purple-50/70 p-2 rounded-xl border border-purple-200">
                             {currentDiscount ? (
@@ -1405,6 +1673,17 @@ export default function PosTerminal({
                                 <div className="flex justify-between text-amber-700 font-bold">
                                     <span>Less Item Discount(s):</span>
                                     <span className="font-mono">-₱{calculation.itemDiscountAmount.toFixed(2)}</span>
+                                </div>
+                            )}
+
+                            {calculation.allItemsDiscountAmount > 0 && (
+                                <div className="flex justify-between text-amber-700 font-bold">
+                                    <span>
+                                        {orderDiscountType === 'percent'
+                                            ? `Less All-Items Discount (${orderDiscountValue}%):`
+                                            : 'Less All-Items Discount:'}
+                                    </span>
+                                    <span className="font-mono">-₱{calculation.allItemsDiscountAmount.toFixed(2)}</span>
                                 </div>
                             )}
 

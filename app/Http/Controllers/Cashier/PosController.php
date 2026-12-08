@@ -233,6 +233,8 @@ class PosController extends Controller
             'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
             'items.*.discount_type' => ['nullable', 'in:fixed,percent'],
             'items.*.discount_value' => ['nullable', 'numeric', 'min:0'],
+            'order_discount_type' => ['nullable', 'in:fixed,percent'],
+            'order_discount_value' => ['nullable', 'numeric', 'min:0'],
             'discount_type_id' => ['nullable', 'exists:discount_types,id'],
             'customer_name' => ['nullable', 'string', 'max:150'],
             'customer_id_number' => ['nullable', 'string', 'max:100'],
@@ -364,9 +366,37 @@ class PosController extends Controller
             }
 
             // Run Philippine BIR Tax & Discount Formula
+            $orderDiscountType = isset($validated['order_discount_type']) && $validated['order_discount_type'] === 'fixed'
+                ? 'fixed'
+                : 'percent';
+            $orderDiscountValue = isset($validated['order_discount_value'])
+                ? max(0.0, (float) $validated['order_discount_value'])
+                : 0.0;
+
+            $grossCartTotal = array_reduce(
+                $calculationItems,
+                fn (float $carry, array $c): float => $carry + ((float) $c['price'] * (int) $c['quantity']),
+                0.0
+            );
+
+            if ($orderDiscountType === 'percent' && $orderDiscountValue > 100.0) {
+                throw new Exception('All-items discount percentage cannot exceed 100%.');
+            }
+            if ($orderDiscountType === 'fixed' && $orderDiscountValue > round($grossCartTotal, 2)) {
+                throw new Exception(
+                    'All-items discount (₱' . number_format($orderDiscountValue, 2) . ') cannot exceed cart gross subtotal (₱' . number_format($grossCartTotal, 2) . ').'
+                );
+            }
+
             $discountCode = $discountType ? ($discountType->is_statutory ? 'SC' : $discountType->code) : 'NONE';
             $customPercentage = $discountType ? (float) $discountType->percentage : 0.0;
-            $discountResult = $this->discountService->calculate($calculationItems, $discountCode, $customPercentage);
+            $discountResult = $this->discountService->calculate(
+                $calculationItems,
+                $discountCode,
+                $customPercentage,
+                $orderDiscountType,
+                $orderDiscountValue
+            );
 
             $totalAmount = (float) $discountResult['net_payable'];
             $paidAmount = (float) $validated['paid_amount'];
@@ -552,12 +582,31 @@ class PosController extends Controller
         $validated = $request->validate([
             'cart_reference' => ['required', 'string', 'max:100'],
             'cart_data' => ['required', 'array', 'min:1'],
+            'order_discount_type' => ['nullable', 'in:fixed,percent'],
+            'order_discount_value' => ['nullable', 'numeric', 'min:0'],
         ]);
+
+        $orderDiscType = isset($validated['order_discount_type']) && $validated['order_discount_type'] === 'fixed'
+            ? 'fixed'
+            : 'percent';
+        $orderDiscValue = isset($validated['order_discount_value'])
+            ? max(0.0, (float) $validated['order_discount_value'])
+            : 0.0;
+
+        $storedData = $orderDiscValue > 0
+            ? [
+                'items' => array_values($validated['cart_data']),
+                'order_discount' => [
+                    'type' => $orderDiscType,
+                    'value' => round($orderDiscValue, 2),
+                ],
+            ]
+            : array_values($validated['cart_data']);
 
         $heldCart = HeldCart::create([
             'cashier_id' => $request->user()->id,
             'cart_reference' => $validated['cart_reference'],
-            'cart_data' => $validated['cart_data'],
+            'cart_data' => $storedData,
         ]);
 
         if ($request->wantsJson() && ! $request->header('X-Inertia')) {
@@ -583,7 +632,13 @@ class PosController extends Controller
             ], 403);
         }
 
-        $rawItems = is_array($heldCart->cart_data) ? $heldCart->cart_data : [];
+        $storedPayload = is_array($heldCart->cart_data) ? $heldCart->cart_data : [];
+        $rawItems = isset($storedPayload['items']) && is_array($storedPayload['items'])
+            ? $storedPayload['items']
+            : $storedPayload;
+        $savedOrderDiscount = isset($storedPayload['order_discount']) && is_array($storedPayload['order_discount'])
+            ? $storedPayload['order_discount']
+            : null;
         $today = now()->toDateString();
 
         $stockConstraint = function ($q) use ($today) {
@@ -686,12 +741,31 @@ class PosController extends Controller
             ];
         }
 
+        $recalledSubtotal = array_reduce(
+            $hydratedItems,
+            fn (float $carry, array $row): float => $carry + (float) $row['subtotal'],
+            0.0
+        );
+        $recalledOrderDiscType = isset($savedOrderDiscount['type']) && $savedOrderDiscount['type'] === 'fixed'
+            ? 'fixed'
+            : 'percent';
+        $recalledOrderDiscRaw = isset($savedOrderDiscount['value'])
+            ? max(0.0, (float) $savedOrderDiscount['value'])
+            : 0.0;
+        $recalledOrderDiscValue = $recalledOrderDiscType === 'percent'
+            ? min(100.0, $recalledOrderDiscRaw)
+            : min(round($recalledSubtotal, 2), $recalledOrderDiscRaw);
+
         $heldCart->delete();
 
         return response()->json([
             'success' => true,
             'cart_reference' => $heldCart->cart_reference,
             'items' => $hydratedItems,
+            'order_discount' => [
+                'type' => $recalledOrderDiscType,
+                'value' => round($recalledOrderDiscValue, 2),
+            ],
             'warnings' => $warnings,
         ]);
     }

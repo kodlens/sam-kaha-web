@@ -514,7 +514,7 @@ export default function PosReceiptSlip({
                                 {vatReliefAmount > 0 ||
                                 Boolean(transaction.customer_name)
                                     ? 'Less SC/PWD Disc:'
-                                    : 'Less Promo Disc:'}
+                                    : 'Less Order Disc:'}
                             </span>
                             <span className="shrink-0 font-mono">
                                 -₱{orderDiscountTotal.toFixed(2)}

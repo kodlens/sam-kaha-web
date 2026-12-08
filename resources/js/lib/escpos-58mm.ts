@@ -297,7 +297,7 @@ export function buildSalesOrderEscPos(
         const orderDiscLabel =
             vatReliefAmount > 0 || Boolean(transaction.customer_name)
                 ? 'Less SC/PWD Disc:'
-                : 'Less Promo Disc:';
+                : 'Less Order Disc:';
         out += formatRow(orderDiscLabel, `-${peso(orderDiscountTotal)}`);
     }
 
