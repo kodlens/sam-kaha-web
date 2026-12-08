@@ -27,7 +27,9 @@ import {
     PrinterOutlined,
     FullscreenOutlined,
     FullscreenExitOutlined,
+    KeyOutlined,
 } from '@ant-design/icons';
+import ChangePasswordModal from '@/components/change-password-modal';
 import PharmaLogo from '@/components/pharma-logo';
 import QzPrinterModal from '@/components/qz-printer-modal';
 import ShiftReadingSlip from '@/components/shift-reading-slip';
@@ -78,6 +80,7 @@ export default function CashierLayout({
     const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
     const [isReadingModalOpen, setIsReadingModalOpen] = useState(false);
     const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
+    const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
     const [savedPrinterLabel, setSavedPrinterLabel] = useState<string>(() =>
         typeof window !== 'undefined' ? getActiveQzTargetLabel() : '',
     );
@@ -266,6 +269,13 @@ export default function CashierLayout({
                   { type: 'divider' as const },
               ]
             : []),
+        {
+            key: 'change-password',
+            icon: <KeyOutlined className="text-emerald-600" />,
+            label: <span className="font-medium text-slate-700">Change Password</span>,
+            onClick: () => setIsPasswordModalOpen(true),
+        },
+        { type: 'divider' },
         {
             key: 'logout',
             icon: <LogoutOutlined className="text-red-500" />,
@@ -787,6 +797,11 @@ export default function CashierLayout({
             <QzPrinterModal
                 open={isPrinterModalOpen}
                 onClose={() => setIsPrinterModalOpen(false)}
+            />
+
+            <ChangePasswordModal
+                open={isPasswordModalOpen}
+                onClose={() => setIsPasswordModalOpen(false)}
             />
         </Layout>
     );

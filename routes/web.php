@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountPasswordController;
 use App\Http\Controllers\Admin\BatchController;
 use App\Http\Controllers\Admin\BusinessSettingController;
 use App\Http\Controllers\Admin\CategoryController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Admin\InventoryReportController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ReportController;
 use App\Http\Controllers\Admin\ShiftAuditController;
+use App\Http\Controllers\Admin\StaffController;
 use App\Http\Controllers\Admin\UnitOfMeasureController;
 use App\Http\Controllers\Cashier\PosController;
 use App\Http\Controllers\Cashier\ShiftController;
@@ -35,6 +37,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/qz/certificate', [QzSecurityController::class, 'certificate'])->name('qz.certificate');
     Route::get('/qz/certificate/download', [QzSecurityController::class, 'downloadCertificate'])->name('qz.certificate.download');
     Route::post('/qz/sign', [QzSecurityController::class, 'sign'])->name('qz.sign');
+
+    // Self-service password change (Cashier & Admin)
+    Route::put('/account/password', [AccountPasswordController::class, 'update'])
+        ->middleware('throttle:10,1')
+        ->name('account.password.update');
 
     // Admin module routes (Admin accounts only)
     Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function () {
@@ -94,6 +101,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Module 9: Business & Website Settings
         Route::get('/settings', [BusinessSettingController::class, 'edit'])->name('settings.edit');
         Route::put('/settings', [BusinessSettingController::class, 'update'])->name('settings.update');
+
+        // Module 10: Staff & Cashiers (Users Management)
+        Route::get('/staff', [StaffController::class, 'index'])->name('staff.index');
+        Route::post('/staff', [StaffController::class, 'store'])->name('staff.store');
+        Route::put('/staff/{staff}', [StaffController::class, 'update'])->name('staff.update');
+        Route::put('/staff/{staff}/password', [StaffController::class, 'resetPassword'])->name('staff.reset-password');
+        Route::patch('/staff/{staff}/toggle', [StaffController::class, 'toggleStatus'])->name('staff.toggle');
+        Route::delete('/staff/{staff}', [StaffController::class, 'destroy'])->name('staff.destroy');
     });
 
     // Cashier module routes (Cashier accounts only)

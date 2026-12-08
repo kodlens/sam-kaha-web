@@ -8,6 +8,7 @@ import {
     Clock,
     FileSpreadsheet,
     FolderTree,
+    KeyRound,
     LayoutDashboard,
     LogOut,
     Menu,
@@ -21,6 +22,7 @@ import {
     Users,
     X,
 } from 'lucide-react';
+import ChangePasswordModal from '@/components/change-password-modal';
 import PharmaLogo from '@/components/pharma-logo';
 import type { BreadcrumbItem, User } from '@/types';
 
@@ -127,9 +129,8 @@ const NAV_SECTIONS: NavSection[] = [
             {
                 key: '/admin/staff',
                 label: 'Staff & Cashiers',
+                href: '/admin/staff',
                 icon: Users,
-                disabled: true,
-                badge: 'Soon',
             },
         ],
     },
@@ -178,6 +179,7 @@ export function AdminShell({
     });
     const [mobileOpen, setMobileOpen] = useState<boolean>(false);
     const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
+    const [passwordModalOpen, setPasswordModalOpen] = useState<boolean>(false);
     const [breadcrumbs, setBreadcrumbsState] = useState<BreadcrumbItem[]>(initialBreadcrumbs);
     const [pendingPath, setPendingPath] = useState<string | null>(null);
     const userMenuRef = useRef<HTMLDivElement>(null);
@@ -562,13 +564,24 @@ export function AdminShell({
                                                 Business Settings
                                             </Link>
                                             <Link
-                                                href="/settings/profile"
+                                                href="/admin/staff"
                                                 onClick={() => setUserMenuOpen(false)}
                                                 className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 no-underline"
                                             >
                                                 <Users className="h-3.5 w-3.5 text-slate-400" />
-                                                Account Profile
+                                                Staff & Cashiers
                                             </Link>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setUserMenuOpen(false);
+                                                    setPasswordModalOpen(true);
+                                                }}
+                                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                            >
+                                                <KeyRound className="h-3.5 w-3.5 text-slate-400" />
+                                                Change Password
+                                            </button>
                                             {/* POS link commented out for Admin role separation:
                                             <Link
                                                 href="/cashier/pos"
@@ -602,6 +615,11 @@ export function AdminShell({
                         {children}
                     </main>
                 </div>
+
+                <ChangePasswordModal
+                    open={passwordModalOpen}
+                    onClose={() => setPasswordModalOpen(false)}
+                />
             </div>
         </AdminShellContext.Provider>
     );

@@ -18,8 +18,14 @@ class RegisteredUserController extends Controller
     /**
      * Display the registration view.
      */
-    public function create(): Response
+    public function create(): Response|RedirectResponse
     {
+        if (User::count() > 0) {
+            return redirect()->route('login')->withErrors([
+                'email' => 'Public registration is disabled. Please ask an administrator to create your account.',
+            ]);
+        }
+
         return Inertia::render('auth/register');
     }
 
@@ -28,6 +34,12 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        if (User::count() > 0) {
+            return redirect()->route('login')->withErrors([
+                'email' => 'Public registration is disabled. Please ask an administrator to create your account.',
+            ]);
+        }
+
         $request->validate([
             'fname' => ['required', 'string', 'max:255'],
             'mname' => ['nullable', 'string', 'max:255'],

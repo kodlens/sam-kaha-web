@@ -36,6 +36,17 @@ class AuthenticatedSessionController extends Controller
             ]);
         }
 
+        $authenticatedUser = $request->user();
+        if ($authenticatedUser && ! $authenticatedUser->isActive()) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            throw ValidationException::withMessages([
+                'email' => 'This account is currently inactive. Please contact your administrator.',
+            ]);
+        }
+
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

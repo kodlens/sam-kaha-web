@@ -724,7 +724,7 @@ export default function PosTerminal({
                                 { key: 'all', label: 'All Items' },
                                 { key: 'medicine', label: '💊 Medicines' },
                                 { key: 'grocery', label: '🛒 Groceries' },
-                                { key: 'medical_supply', label: '🩹 Supplies' },
+                                { key: 'medical_supply', label: '🩹 Medical Supplies' },
                             ].map((tab) => (
                                 <button
                                     key={tab.key}

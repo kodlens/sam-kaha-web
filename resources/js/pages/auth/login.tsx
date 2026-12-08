@@ -94,7 +94,10 @@ export default function Login() {
                         <Alert
                             type="error"
                             showIcon
-                            message="Invalid credentials. Please verify your email and password."
+                            message={
+                                errors.email ||
+                                'Invalid credentials. Please verify your email and password.'
+                            }
                             className="rounded-xl border-red-200"
                         />
                     )}

@@ -42,6 +42,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
     'sex',
     'name',
     'email',
+    'email_verified_at',
     'password',
     'role',
     'status',
@@ -97,10 +98,32 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
 
     /**
      * Shifts handled by this user.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany<CashierShift, $this>
      */
     public function shifts(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(CashierShift::class, 'cashier_id');
+    }
+
+    /**
+     * POS sales transactions recorded by this user.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany<Transaction, $this>
+     */
+    public function transactions(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Transaction::class, 'cashier_id');
+    }
+
+    /**
+     * Inventory stock movements recorded by this user.
+     *
+     * @return \Illuminate\Database\Eloquent\Relations\HasMany<StockMovement, $this>
+     */
+    public function stockMovements(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(StockMovement::class, 'user_id');
     }
 
     /**

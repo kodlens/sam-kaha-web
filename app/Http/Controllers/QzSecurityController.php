@@ -17,7 +17,11 @@ class QzSecurityController extends Controller
         ['cert' => $cert] = $this->ensureKeyPair();
 
         if ($cert === '') {
-            return response('Unable to generate QZ Tray certificate via OpenSSL.', 500, [
+            $reason = extension_loaded('openssl')
+                ? 'Unable to generate QZ Tray certificate via OpenSSL.'
+                : 'PHP openssl extension is disabled in php.ini (uncomment extension=openssl).';
+
+            return response($reason, 500, [
                 'Content-Type' => 'text/plain; charset=UTF-8',
                 'Cache-Control' => 'no-store',
             ]);
@@ -37,7 +41,11 @@ class QzSecurityController extends Controller
         ['cert' => $cert] = $this->ensureKeyPair();
 
         if ($cert === '') {
-            return response('Unable to generate QZ Tray certificate via OpenSSL.', 500, [
+            $reason = extension_loaded('openssl')
+                ? 'Unable to generate QZ Tray certificate via OpenSSL.'
+                : 'PHP openssl extension is disabled in php.ini (uncomment extension=openssl).';
+
+            return response($reason, 500, [
                 'Content-Type' => 'text/plain; charset=UTF-8',
                 'Cache-Control' => 'no-store',
             ]);
