@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AdminLayout from '@/layouts/admin-layout';
 import {
@@ -176,6 +176,14 @@ export default function ProductsIndex({
             { preserveState: true, replace: true }
         );
     };
+
+    // Live search: run the query shortly after the user stops typing.
+    useEffect(() => {
+        if (search === (filters.search || '')) return;
+        const timer = setTimeout(() => handleSearch(), 400);
+        return () => clearTimeout(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [search]);
 
     const handleTypeChange = (value: string | number) => {
         const val = String(value);
