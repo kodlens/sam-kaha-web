@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\StockMovement;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -122,13 +123,44 @@ class BatchController extends Controller
     }
 
     /**
+     * JSON list of a product's batches that still matter for adjustment
+     * (anything not fully depleted), used by the Product Masterlist quick actions.
+     */
+    public function productBatches(Product $product): JsonResponse
+    {
+        $batches = ProductBatch::where('product_id', $product->id)
+            ->where(function ($q) {
+                $q->where('quantity_remaining', '>', 0)
+                    ->orWhereNotIn('status', ['depleted']);
+            })
+            ->orderBy('expiry_date')
+            ->orderBy('id')
+            ->get([
+                'id',
+                'batch_number',
+                'expiry_date',
+                'quantity_received',
+                'quantity_remaining',
+                'unit_cost',
+                'status',
+                'supplier_name',
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'batches' => $batches,
+        ]);
+    }
+
+    /**
      * Receive new inventory stock / batch.
      */
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
             'product_id' => ['required', 'exists:products,id'],
-            'batch_number' => ['required', 'string', 'max:100'],
+            // Leave blank to auto-generate: LOT-{YYYY}-{NNN}
+            'batch_number' => ['nullable', 'string', 'max:100'],
             'expiry_date' => ['required', 'date', 'after:today'],
             'manufacturing_date' => ['nullable', 'date'],
             'received_date' => ['nullable', 'date'],
@@ -149,9 +181,15 @@ class BatchController extends Controller
             $status = 'near_expiry';
         }
 
-        DB::transaction(function () use ($validated, $status, $request) {
-            $product = Product::with('baseUnit')->findOrFail($validated['product_id']);
+        $batchNumber = null;
+
+        DB::transaction(function () use ($validated, $status, $request, &$batchNumber) {
+            $product = Product::with('baseUnit')->lockForUpdate()->findOrFail($validated['product_id']);
             $today = Carbon::now()->toDateString();
+
+            $batchNumber = ! empty($validated['batch_number'])
+                ? strtoupper(trim($validated['batch_number']))
+                : $this->generateBatchNumber();
 
             $balanceBefore = (int) ProductBatch::where('product_id', $product->id)
                 ->whereIn('status', ['active', 'near_expiry'])
@@ -163,7 +201,7 @@ class BatchController extends Controller
 
             $batch = ProductBatch::create([
                 'product_id' => $validated['product_id'],
-                'batch_number' => strtoupper($validated['batch_number']),
+                'batch_number' => $batchNumber,
                 'expiry_date' => $validated['expiry_date'],
                 'manufacturing_date' => $validated['manufacturing_date'] ?? null,
                 'received_date' => $validated['received_date'] ?? $today,
@@ -196,7 +234,31 @@ class BatchController extends Controller
             ]);
         });
 
-        return redirect()->back()->with('success', "Stock received for Batch '{$validated['batch_number']}' successfully.");
+        return redirect()->back()->with('success', "Stock received for Batch '{$batchNumber}' successfully.");
+    }
+
+    /**
+     * Next free auto lot number: LOT-{YYYY}-{NNN}, e.g. LOT-2026-001.
+     * Sequential across all batches for the year, so numbers never repeat.
+     */
+    private function generateBatchNumber(): string
+    {
+        $prefix = 'LOT-' . Carbon::now()->format('Y') . '-';
+
+        // Lock matching rows so two simultaneous receipts can't take the same number.
+        $existing = ProductBatch::where('batch_number', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->pluck('batch_number');
+
+        $seq = 1;
+        foreach ($existing as $number) {
+            $suffix = substr((string) $number, strlen($prefix));
+            if (ctype_digit($suffix)) {
+                $seq = max($seq, (int) $suffix + 1);
+            }
+        }
+
+        return $prefix . str_pad((string) $seq, 3, '0', STR_PAD_LEFT);
     }
 
     /**

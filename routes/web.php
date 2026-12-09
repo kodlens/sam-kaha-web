@@ -5,6 +5,7 @@ use App\Http\Controllers\AccountProfileController;
 use App\Http\Controllers\Admin\BatchController;
 use App\Http\Controllers\Admin\BusinessSettingController;
 use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\LocationController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\DiscountController;
 use App\Http\Controllers\Admin\InventoryAdjustmentController;
@@ -67,6 +68,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/categories/{category}/toggle', [CategoryController::class, 'toggleStatus'])->name('categories.toggle');
         Route::delete('/categories/{category}', [CategoryController::class, 'destroy'])->name('categories.destroy');
 
+        // Module 2C: Shelf / Storage Locations
+        Route::get('/locations', [LocationController::class, 'index'])->name('locations.index');
+        Route::post('/locations', [LocationController::class, 'store'])->name('locations.store');
+        Route::put('/locations/{location}', [LocationController::class, 'update'])->name('locations.update');
+        Route::patch('/locations/{location}/toggle', [LocationController::class, 'toggleStatus'])->name('locations.toggle');
+        Route::delete('/locations/{location}', [LocationController::class, 'destroy'])->name('locations.destroy');
+
         // Module 3: Product Masterlist
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
@@ -81,6 +89,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::put('/batches/{batch}', [BatchController::class, 'update'])->name('batches.update');
         Route::patch('/batches/{batch}/quarantine', [BatchController::class, 'quarantine'])->name('batches.quarantine');
         Route::post('/batches/{batch}/adjust', [BatchController::class, 'adjustStock'])->name('batches.adjust');
+        Route::get('/products/{product}/batches', [BatchController::class, 'productBatches'])->name('products.batches');
 
         // Module 4B: Grocery Stock In/Out & Unified Stock Movement Ledger (Stock Card)
         Route::get('/inventory-adjustments', [InventoryAdjustmentController::class, 'index'])->name('inventory-adjustments.index');

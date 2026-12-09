@@ -25,6 +25,17 @@ export type Category = {
     updated_at?: string;
 };
 
+export type Location = {
+    id: number;
+    name: string;
+    description?: string | null;
+    sort_order: number;
+    is_active: boolean;
+    products_count?: number;
+    created_at?: string;
+    updated_at?: string;
+};
+
 export type DrugClassification = 'otc' | 'prescription' | 'dangerous_drug' | 'general';
 
 export type ProductUnit = {
@@ -49,6 +60,8 @@ export type Product = {
     category?: string | null;
     category_id?: number | null;
     product_category?: Category | null;
+    location_id?: number | null;
+    location?: Pick<Location, 'id' | 'name'> & { is_active?: boolean } | null;
     sku: string;
     barcode?: string | null;
     classification: DrugClassification;

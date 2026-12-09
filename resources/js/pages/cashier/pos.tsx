@@ -32,6 +32,7 @@ import {
     LoadingOutlined,
     TagOutlined,
     EditOutlined,
+    EnvironmentOutlined,
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
@@ -1129,6 +1130,22 @@ export default function PosTerminal({
                                                 >
                                                     {stockBase} {product.base_unit?.unit_of_measure?.short_code || 'pcs'} in stock
                                                 </span>
+
+                                                {/* Shelf / storage location */}
+                                                {product.location?.name ? (
+                                                    <span
+                                                        className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                                        title="Where this item is kept"
+                                                    >
+                                                        <EnvironmentOutlined />
+                                                        {product.location.name}
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                                                        <EnvironmentOutlined />
+                                                        No location set
+                                                    </span>
+                                                )}
                                             </div>
 
                                             {/* Generic Name & Dosage */}

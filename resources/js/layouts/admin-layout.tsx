@@ -11,6 +11,7 @@ import {
     KeyRound,
     LayoutDashboard,
     LogOut,
+    MapPin,
     Menu,
     Package,
     PanelLeftClose,
@@ -78,6 +79,12 @@ const NAV_SECTIONS: NavSection[] = [
                 label: 'Categories',
                 href: '/admin/categories',
                 icon: FolderTree,
+            },
+            {
+                key: '/admin/locations',
+                label: 'Shelf Locations',
+                href: '/admin/locations',
+                icon: MapPin,
             },
             {
                 key: '/admin/products',

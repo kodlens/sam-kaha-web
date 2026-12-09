@@ -18,6 +18,7 @@ import {
     Col,
     Statistic,
     Progress,
+    Switch,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -37,6 +38,7 @@ import {
     ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import type { Product, ProductBatch } from '@/types/pharmacy';
+import { autoLotPreview } from '@/components/product-stock-modals';
 
 interface BatchesPageProps {
     batches: ProductBatch[];
@@ -69,6 +71,7 @@ export default function BatchesIndex({
     const [urgencyFilter, setUrgencyFilter] = useState(filters.urgency || '');
 
     const [isStockInModalOpen, setIsStockInModalOpen] = useState(false);
+    const [autoLot, setAutoLot] = useState(true);
     const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
     const [selectedBatchForAdjust, setSelectedBatchForAdjust] = useState<ProductBatch | null>(null);
 
@@ -127,14 +130,15 @@ export default function BatchesIndex({
     const openStockInModal = () => {
         clearStockInErrors();
         resetStockIn();
-        const randomBatchNo = 'LOT-' + new Date().getFullYear() + '-' + Math.floor(100 + Math.random() * 900);
+        setAutoLot(true);
         // Default expiry date 1 year from now
         const oneYearFromNow = new Date();
         oneYearFromNow.setFullYear(oneYearFromNow.getFullYear() + 1);
 
         setStockInData({
             product_id: products[0]?.id || 1,
-            batch_number: randomBatchNo,
+            // Blank = server auto-generates LOT-{YYYY}-{NNN} (same as Product Masterlist)
+            batch_number: '',
             expiry_date: oneYearFromNow.toISOString().split('T')[0],
             manufacturing_date: new Date().toISOString().split('T')[0],
             received_date: new Date().toISOString().split('T')[0],
@@ -150,8 +154,10 @@ export default function BatchesIndex({
     const handleStockInSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         postStockIn('/admin/batches', {
-            onSuccess: () => {
-                message.success(`Stock received for Batch '${stockInData.batch_number}'.`);
+            onSuccess: (page) => {
+                // Server flash carries the final (possibly auto-generated) lot number.
+                const flash = (page.props as { flash?: { success?: string } }).flash;
+                message.success(flash?.success || `Stock received for Batch '${stockInData.batch_number}'.`);
                 setIsStockInModalOpen(false);
             },
         });
@@ -646,20 +652,40 @@ export default function BatchesIndex({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label className="text-xs font-bold text-slate-700 block mb-1">
-                                Batch / Lot Number * (from box packaging)
-                            </label>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className="text-xs font-bold text-slate-700">
+                                    Batch / Lot Number {!autoLot && <span className="text-red-500">*</span>}
+                                </label>
+                                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                                    Auto
+                                    <Switch
+                                        size="small"
+                                        checked={autoLot}
+                                        onChange={(checked) => {
+                                            setAutoLot(checked);
+                                            if (checked) setStockInData('batch_number', '');
+                                        }}
+                                    />
+                                </span>
+                            </div>
                             <Input
                                 size="large"
-                                placeholder="e.g. LOT-2026-B10"
-                                value={stockInData.batch_number}
+                                placeholder={autoLot ? autoLotPreview() : 'Type the supplier lot no.'}
+                                value={autoLot ? '' : stockInData.batch_number}
                                 onChange={(e) => setStockInData('batch_number', e.target.value.toUpperCase())}
                                 status={stockInErrors.batch_number ? 'error' : ''}
                                 className="rounded-xl font-mono text-sm"
-                                required
+                                disabled={autoLot}
+                                required={!autoLot}
                             />
-                            {stockInErrors.batch_number && (
+                            {stockInErrors.batch_number ? (
                                 <span className="text-xs text-red-600 mt-1 block">{stockInErrors.batch_number}</span>
+                            ) : (
+                                <span className="text-[11px] text-slate-400 mt-1 block">
+                                    {autoLot
+                                        ? 'Generated on save. Turn off Auto to enter the lot no. printed on the box.'
+                                        : 'Enter the lot number printed on the box.'}
+                                </span>
                             )}
                         </div>
 

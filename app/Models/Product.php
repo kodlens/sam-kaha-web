@@ -46,6 +46,7 @@ class Product extends Model
         'dosage_form',
         'category',
         'category_id',
+        'location_id',
         'sku',
         'barcode',
         'classification',
@@ -78,6 +79,14 @@ class Product extends Model
     public function productCategory(): BelongsTo
     {
         return $this->belongsTo(Category::class, 'category_id');
+    }
+
+    /**
+     * Shelf / storage location where this item is kept.
+     */
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'location_id');
     }
 
     public function units(): HasMany

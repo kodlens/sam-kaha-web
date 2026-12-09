@@ -111,7 +111,7 @@ class PosController extends Controller
         // 1. When Enter is pressed with a non-empty query, check for an exact barcode match first
         //    (across all departments so scanning any item always works immediately).
         if ($mode === 'enter' && $query !== '') {
-            $exactProduct = Product::with(['units.unitOfMeasure', 'productCategory'])
+            $exactProduct = Product::with(['units.unitOfMeasure', 'productCategory', 'location:id,name,is_active'])
                 ->withSum(['batches as total_stock_base' => $stockConstraint], 'quantity_remaining')
                 ->where('is_active', true)
                 ->where(function ($q) use ($query) {
@@ -145,7 +145,7 @@ class PosController extends Controller
         }
 
         // 2. Standard keyword / department / category query with single-query real-time stock sum
-        $productsQuery = Product::with(['units.unitOfMeasure', 'productCategory'])
+        $productsQuery = Product::with(['units.unitOfMeasure', 'productCategory', 'location:id,name,is_active'])
             ->withSum(['batches as total_stock_base' => $stockConstraint], 'quantity_remaining')
             ->where('is_active', true);
 
@@ -169,6 +169,7 @@ class PosController extends Controller
                     ->orWhere('dosage_strength', 'like', "%{$query}%")
                     ->orWhere('category', 'like', "%{$query}%")
                     ->orWhereHas('productCategory', fn ($cq) => $cq->where('name', 'like', "%{$query}%"))
+                    ->orWhereHas('location', fn ($lq) => $lq->where('name', 'like', "%{$query}%"))
                     ->orWhereHas('units', fn ($uq) => $uq->where('barcode', 'like', "%{$query}%"));
             });
         }
@@ -739,7 +740,7 @@ class PosController extends Controller
                 continue;
             }
 
-            $product = Product::with(['units.unitOfMeasure', 'productCategory'])
+            $product = Product::with(['units.unitOfMeasure', 'productCategory', 'location:id,name,is_active'])
                 ->withSum(['batches as total_stock_base' => $stockConstraint], 'quantity_remaining')
                 ->find($productId);
 

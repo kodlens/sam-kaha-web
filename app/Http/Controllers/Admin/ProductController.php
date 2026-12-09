@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Category;
+use App\Models\Location;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductUnit;
@@ -33,7 +34,7 @@ class ProductController extends Controller
 
         $today = now()->toDateString();
 
-        $query = Product::with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure', 'productCategory'])
+        $query = Product::with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure', 'productCategory', 'location:id,name'])
             ->withSum([
                 'batches as fefo_stock' => function ($q) use ($today) {
                     $q->whereIn('status', ['active', 'near_expiry'])
@@ -104,6 +105,7 @@ class ProductController extends Controller
             'products' => $products,
             'categories' => $categories,
             'managedCategories' => $managedCategories,
+            'locations' => Location::orderBy('sort_order')->orderBy('name')->get(['id', 'name', 'is_active']),
             'unitsOfMeasure' => $unitsOfMeasure,
             'filters' => [
                 'search' => $search ?? '',
@@ -119,6 +121,85 @@ class ProductController extends Controller
     /**
      * Store a newly created product (medicine or grocery).
      */
+    /**
+     * Validation rule that blocks duplicate products.
+     *
+     * A product is a duplicate when brand name, generic name, strength and dosage form
+     * all match an existing product (case-insensitive, extra spaces ignored). This still
+     * allows legitimate variants such as "Biogesic 500mg" vs "Biogesic 250mg".
+     */
+    private function uniqueProductNameRule(Request $request, ?int $ignoreId = null): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($request, $ignoreId): void {
+            $normalize = fn (mixed $v): string => mb_strtolower(preg_replace('/\s+/', ' ', trim((string) $v)) ?? '');
+
+            $fields = [
+                'brand_name' => $normalize($value),
+                'generic_name' => $normalize($request->input('generic_name')),
+                'dosage_strength' => $normalize($request->input('dosage_strength')),
+                'dosage_form' => $normalize($request->input('dosage_form')),
+            ];
+
+            if ($fields['brand_name'] === '') {
+                return;
+            }
+
+            $query = Product::query();
+            foreach ($fields as $column => $needle) {
+                // Treat NULL and empty string as the same "blank" value.
+                $query->whereRaw("LOWER(TRIM(COALESCE({$column}, ''))) = ?", [$needle]);
+            }
+            if ($ignoreId !== null) {
+                $query->where('id', '!=', $ignoreId);
+            }
+
+            // Compare again in PHP so repeated inner spaces are also ignored.
+            $existing = $query->get(['id', 'sku', 'brand_name', 'generic_name', 'dosage_strength', 'dosage_form', 'is_active'])
+                ->first(fn (Product $p): bool => $normalize($p->brand_name) === $fields['brand_name']
+                    && $normalize($p->generic_name) === $fields['generic_name']
+                    && $normalize($p->dosage_strength) === $fields['dosage_strength']
+                    && $normalize($p->dosage_form) === $fields['dosage_form']);
+
+            if ($existing) {
+                $label = trim(implode(' ', array_filter([
+                    $existing->brand_name,
+                    $existing->generic_name ? "({$existing->generic_name})" : null,
+                    $existing->dosage_strength,
+                    $existing->dosage_form,
+                ])));
+                $status = $existing->is_active ? '' : ' (currently inactive)';
+
+                $fail("This product already exists: {$label} — SKU {$existing->sku}{$status}.");
+            }
+        };
+    }
+
+    /**
+     * Validation rule that blocks a barcode already used by another product.
+     * Blank barcodes are allowed (the 'nullable' rule skips this check for them).
+     */
+    private function uniqueBarcodeRule(?int $ignoreId = null): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($ignoreId): void {
+            $barcode = trim((string) $value);
+            if ($barcode === '') {
+                return;
+            }
+
+            $existing = Product::query()
+                ->whereRaw('TRIM(barcode) = ?', [$barcode])
+                ->when($ignoreId !== null, fn ($q) => $q->where('id', '!=', $ignoreId))
+                ->first(['id', 'sku', 'brand_name', 'dosage_strength', 'is_active']);
+
+            if ($existing) {
+                $label = trim("{$existing->brand_name} {$existing->dosage_strength}");
+                $status = $existing->is_active ? '' : ' (currently inactive)';
+
+                $fail("Barcode {$barcode} is already used by {$label} — SKU {$existing->sku}{$status}.");
+            }
+        };
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $productType = (string) $request->input('product_type', 'medicine');
@@ -130,7 +211,7 @@ class ProductController extends Controller
 
         $validated = $request->validate([
             'product_type' => ['required', 'in:medicine,grocery,medical_supply'],
-            'brand_name' => ['required', 'string', 'max:150'],
+            'brand_name' => ['required', 'string', 'max:150', $this->uniqueProductNameRule($request)],
             'generic_name' => [
                 Rule::requiredIf($isMedicine),
                 'nullable',
@@ -141,8 +222,9 @@ class ProductController extends Controller
             'dosage_form' => ['nullable', 'string', 'max:100'],
             'category_id' => ['nullable', 'exists:categories,id'],
             'category' => ['nullable', 'string', 'max:100'],
+            'location_id' => ['nullable', 'exists:locations,id'],
             'sku' => ['required', 'string', 'max:50', 'unique:products,sku'],
-            'barcode' => ['nullable', 'string', 'max:50'],
+            'barcode' => ['nullable', 'string', 'max:50', $this->uniqueBarcodeRule()],
             'classification' => ['required', 'in:otc,prescription,dangerous_drug,general'],
             'requires_prescription' => ['boolean'],
             'is_vatable' => ['boolean'],
@@ -193,6 +275,7 @@ class ProductController extends Controller
                 'dosage_form' => $validated['dosage_form'] ?? null,
                 'category_id' => $resolvedCategoryId,
                 'category' => $resolvedCategoryName,
+                'location_id' => $validated['location_id'] ?? null,
                 'sku' => strtoupper($validated['sku']),
                 'barcode' => $validated['barcode'] ?? null,
                 'classification' => $validated['classification'],
@@ -311,7 +394,7 @@ class ProductController extends Controller
 
         $validated = $request->validate([
             'product_type' => ['required', 'in:medicine,grocery,medical_supply'],
-            'brand_name' => ['required', 'string', 'max:150'],
+            'brand_name' => ['required', 'string', 'max:150', $this->uniqueProductNameRule($request, $product->id)],
             'generic_name' => [
                 Rule::requiredIf($productType === 'medicine'),
                 'nullable',
@@ -322,8 +405,9 @@ class ProductController extends Controller
             'dosage_form' => ['nullable', 'string', 'max:100'],
             'category_id' => ['nullable', 'exists:categories,id'],
             'category' => ['nullable', 'string', 'max:100'],
+            'location_id' => ['nullable', 'exists:locations,id'],
             'sku' => ['required', 'string', 'max:50', Rule::unique('products', 'sku')->ignore($product->id)],
-            'barcode' => ['nullable', 'string', 'max:50'],
+            'barcode' => ['nullable', 'string', 'max:50', $this->uniqueBarcodeRule($product->id)],
             'classification' => ['required', 'in:otc,prescription,dangerous_drug,general'],
             'requires_prescription' => ['boolean'],
             'is_vatable' => ['boolean'],
@@ -375,6 +459,7 @@ class ProductController extends Controller
                 'dosage_form' => $validated['dosage_form'] ?? null,
                 'category_id' => $resolvedCategoryId,
                 'category' => $resolvedCategoryName,
+                'location_id' => $validated['location_id'] ?? null,
                 'sku' => strtoupper($validated['sku']),
                 'barcode' => $validated['barcode'] ?? null,
                 'classification' => $validated['classification'],

@@ -32,14 +32,16 @@ import {
     SkinOutlined,
     SafetyCertificateOutlined,
     IdcardOutlined,
-    InboxOutlined,
+    EnvironmentOutlined,
 } from '@ant-design/icons';
-import type { Category, Product, ProductType, UnitOfMeasure } from '@/types/pharmacy';
+import type { Category, Location, Product, ProductType, UnitOfMeasure } from '@/types/pharmacy';
+import { AdjustBatchModal, ReceiveBatchModal, StockInOutModal } from '@/components/product-stock-modals';
 
 interface ProductsPageProps {
     products: Product[];
     categories: string[];
     managedCategories?: Category[];
+    locations?: Pick<Location, 'id' | 'name' | 'is_active'>[];
     unitsOfMeasure: UnitOfMeasure[];
     filters: {
         search: string;
@@ -55,6 +57,7 @@ export default function ProductsIndex({
     products,
     categories,
     managedCategories = [],
+    locations = [],
     unitsOfMeasure,
     filters,
 }: ProductsPageProps) {
@@ -68,36 +71,13 @@ export default function ProductsIndex({
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
-    // Quick Stock Adjustment Modal state
-    const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
-    const [stockQty, setStockQty] = useState<number>(0);
-    const [stockNotes, setStockNotes] = useState<string>('');
-    const [isSubmittingStock, setIsSubmittingStock] = useState<boolean>(false);
-
-    const openStockModal = (product: Product) => {
-        setStockModalProduct(product);
-        setStockQty(product.total_stock ?? 0);
-        setStockNotes('');
-    };
-
-    const handleSaveStock = () => {
-        if (!stockModalProduct) return;
-        setIsSubmittingStock(true);
-        router.post(`/admin/products/${stockModalProduct.id}/stock-update`, {
-            new_quantity: stockQty,
-            notes: stockNotes || 'Stock count update in Product Masterlist',
-        }, {
-            onSuccess: () => {
-                message.success(`Stock for '${stockModalProduct.brand_name}' updated to ${stockQty}.`);
-                setStockModalProduct(null);
-                setIsSubmittingStock(false);
-            },
-            onError: (err) => {
-                message.error(Object.values(err)[0] as string || 'Failed to update stock');
-                setIsSubmittingStock(false);
-            },
-        });
-    };
+    // Quick stock actions (no need to visit Batches & Expiry / Stock In-Out pages)
+    const [receiveBatchProduct, setReceiveBatchProduct] = useState<Product | null>(null);
+    const [adjustBatchProduct, setAdjustBatchProduct] = useState<Product | null>(null);
+    const [stockModal, setStockModal] = useState<{
+        product: Product;
+        mode: 'purchase_receiving' | 'physical_count';
+    } | null>(null);
 
     // Default base UOM
     const defaultBaseUom = unitsOfMeasure.find((u) => u.short_code === 'pc') || unitsOfMeasure[0];
@@ -116,6 +96,7 @@ export default function ProductsIndex({
         dosage_form: string;
         category_id: number | null;
         category: string;
+        location_id: number | null;
         sku: string;
         barcode: string;
         classification: 'otc' | 'prescription' | 'dangerous_drug' | 'general';
@@ -146,6 +127,7 @@ export default function ProductsIndex({
         dosage_form: 'Tablet',
         category_id: null,
         category: '',
+        location_id: null,
         sku: '',
         barcode: '',
         classification: 'otc',
@@ -231,6 +213,7 @@ export default function ProductsIndex({
             dosage_form: isMed ? 'Tablet' : isGrocery ? 'Bottle' : 'Pack',
             category_id: defaultDeptCategory ? defaultDeptCategory.id : null,
             category: defaultDeptCategory ? defaultDeptCategory.name : '',
+            location_id: null,
             sku: (isMed ? 'MED-' : isGrocery ? 'GRO-' : 'SUP-') + Math.floor(1000 + Math.random() * 9000),
             barcode: '',
             classification: isMed ? 'otc' : 'general',
@@ -293,6 +276,7 @@ export default function ProductsIndex({
             dosage_form: product.dosage_form || '',
             category_id: matchedCat ? matchedCat.id : (product.category_id ?? null),
             category: matchedCat ? matchedCat.name : (product.category || ''),
+            location_id: product.location_id ?? null,
             sku: product.sku,
             barcode: product.barcode || '',
             classification: product.classification,
@@ -417,6 +401,8 @@ export default function ProductsIndex({
             title: 'Item & Formulation Details',
             dataIndex: 'brand_name',
             key: 'brand_name',
+            // Keeps item names readable instead of squeezing on narrow screens.
+            onCell: () => ({ style: { minWidth: 260 } }),
             render: (_: string, record: Product) => {
                 const isMed = record.product_type === 'medicine';
                 const isGrocery = record.product_type === 'grocery';
@@ -473,6 +459,13 @@ export default function ProductsIndex({
                                     </span>
                                 )}
                             </div>
+
+                            {record.location?.name && (
+                                <div className="text-[11px] mt-0.5 inline-flex items-center gap-1 font-semibold text-indigo-700">
+                                    <EnvironmentOutlined />
+                                    {record.location.name}
+                                </div>
+                            )}
                         </div>
                     </div>
                 );
@@ -589,26 +582,55 @@ export default function ProductsIndex({
                                 <Tag color="warning" className="text-[10px] m-0 px-1 py-0">Low Stock</Tag>
                             ) : null}
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1 flex-wrap">
                             {usesFefo ? (
-                                <Link href={`/admin/batches?product_id=${record.id}`}>
-                                    <Button
-                                        size="small"
-                                        type="dashed"
-                                        className="text-[11px] h-6 px-2 text-amber-700 border-amber-300 hover:border-amber-500"
-                                    >
-                                        FEFO Batches
-                                    </Button>
-                                </Link>
+                                <>
+                                    <Tooltip title="Receive a new batch with lot number & expiry date">
+                                        <Button
+                                            size="small"
+                                            type="dashed"
+                                            icon={<PlusOutlined />}
+                                            onClick={() => setReceiveBatchProduct(record)}
+                                            className="text-[11px] h-6 px-2 text-amber-700 border-amber-300 hover:border-amber-500"
+                                        >
+                                            Batch
+                                        </Button>
+                                    </Tooltip>
+                                    <Tooltip title="Correct the count of an existing batch (damage, expiry, physical count)">
+                                        <Button
+                                            size="small"
+                                            type="dashed"
+                                            onClick={() => setAdjustBatchProduct(record)}
+                                            className="text-[11px] h-6 px-2 text-slate-600 hover:text-emerald-700 hover:border-emerald-500"
+                                        >
+                                            Adjust
+                                        </Button>
+                                    </Tooltip>
+                                </>
                             ) : (
-                                <Button
-                                    size="small"
-                                    type="dashed"
-                                    onClick={() => openStockModal(record)}
-                                    className="text-[11px] h-6 px-2 text-slate-600 hover:text-emerald-700 hover:border-emerald-500"
-                                >
-                                    Update Qty
-                                </Button>
+                                <>
+                                    <Tooltip title="Receive delivery or returned items">
+                                        <Button
+                                            size="small"
+                                            type="dashed"
+                                            icon={<PlusOutlined />}
+                                            onClick={() => setStockModal({ product: record, mode: 'purchase_receiving' })}
+                                            className="text-[11px] h-6 px-2 text-emerald-700 border-emerald-300 hover:border-emerald-500"
+                                        >
+                                            Stock In
+                                        </Button>
+                                    </Tooltip>
+                                    <Tooltip title="Stock out, damaged/expired, or physical count">
+                                        <Button
+                                            size="small"
+                                            type="dashed"
+                                            onClick={() => setStockModal({ product: record, mode: 'physical_count' })}
+                                            className="text-[11px] h-6 px-2 text-slate-600 hover:text-emerald-700 hover:border-emerald-500"
+                                        >
+                                            Adjust
+                                        </Button>
+                                    </Tooltip>
+                                </>
                             )}
                             <Link href={`/admin/inventory-adjustments?product_id=${record.id}`}>
                                 <Button
@@ -646,6 +668,9 @@ export default function ProductsIndex({
             title: 'Actions',
             key: 'actions',
             align: 'right',
+            // Stays visible on the right while the table scrolls sideways on phones.
+            fixed: 'right',
+            width: 96,
             render: (_: any, record: Product) => (
                 <Space size="small">
                     <Tooltip title="Edit Product">
@@ -704,12 +729,12 @@ export default function ProductsIndex({
                         </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
                         <Button
                             icon={<ShoppingCartOutlined />}
                             size="large"
                             onClick={() => openCreateModal('grocery')}
-                            className="bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 font-bold rounded-xl h-11 px-4"
+                            className="flex-1 sm:flex-none bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 font-bold rounded-xl h-11 px-4"
                         >
                             + Grocery
                         </Button>
@@ -718,20 +743,21 @@ export default function ProductsIndex({
                             icon={<PlusOutlined />}
                             size="large"
                             onClick={() => openCreateModal('medicine')}
-                            className="bg-emerald-600 hover:bg-emerald-700 font-bold border-none rounded-xl h-11 px-5 shadow-sm"
+                            className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 font-bold border-none rounded-xl h-11 px-5 shadow-sm"
                         >
                             + Medicine
                         </Button>
                     </div>
                 </div>
 
-                {/* SEGMENTED DEPARTMENT TABS */}
-                <div className="bg-white p-2 rounded-2xl border border-slate-200/90 shadow-xs">
+                {/* SEGMENTED DEPARTMENT TABS (scrolls sideways on phones) */}
+                <div className="bg-white p-2 rounded-2xl border border-slate-200/90 shadow-xs overflow-x-auto">
                     <Segmented
                         size="large"
                         value={typeFilter}
                         onChange={handleTypeChange}
                         block
+                        className="min-w-160"
                         options={[
                             { label: `All Items (${products.length})`, value: 'all' },
                             { label: `💊 Medicines (${totalMeds})`, value: 'medicine' },
@@ -809,9 +835,13 @@ export default function ProductsIndex({
                         columns={columns}
                         dataSource={products}
                         rowKey="id"
+                        // Horizontal scroll on small screens; columns keep their natural width.
+                        scroll={{ x: 'max-content' }}
                         pagination={{
                             pageSize: 10,
-                            showTotal: (total) => `Total ${total} items in catalog`,
+                            showTotal: (total) => `Total ${total} items`,
+                            showSizeChanger: false,
+                            responsive: true,
                         }}
                     />
                 </Card>
@@ -1033,9 +1063,53 @@ export default function ProductsIndex({
                                     placeholder="4902430123456"
                                     value={data.barcode}
                                     onChange={(e) => setData('barcode', e.target.value)}
+                                    status={errors.barcode ? 'error' : ''}
                                     className="rounded-xl font-mono text-sm"
                                 />
+                                {errors.barcode ? (
+                                    <span className="text-xs text-red-600 mt-1 block">{errors.barcode}</span>
+                                ) : (
+                                    <span className="text-[11px] text-slate-400 mt-1 block">Optional. Must be unique if provided.</span>
+                                )}
                             </div>
+                        </div>
+
+                        {/* SHELF / STORAGE LOCATION */}
+                        <div>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className="text-xs font-bold text-slate-700">
+                                    Shelf / Location
+                                </label>
+                                <Link
+                                    href="/admin/locations"
+                                    className="text-[11px] font-bold text-emerald-600 hover:text-emerald-700"
+                                >
+                                    Manage →
+                                </Link>
+                            </div>
+                            <Select
+                                showSearch={{ optionFilterProp: 'label' }}
+                                allowClear
+                                placeholder={locations.length ? 'Where is this item kept? e.g. Shelf A-3' : 'No locations yet — add them in Locations'}
+                                value={data.location_id ?? undefined}
+                                onChange={(val) => setData('location_id', val ?? null)}
+                                status={errors.location_id ? 'error' : ''}
+                                className="w-full"
+                                prefix={<EnvironmentOutlined className="text-slate-400" />}
+                                options={locations
+                                    .filter((l) => l.is_active || l.id === data.location_id)
+                                    .map((l) => ({
+                                        label: l.is_active ? l.name : `${l.name} (hidden)`,
+                                        value: l.id,
+                                    }))}
+                            />
+                            {errors.location_id ? (
+                                <span className="text-xs text-red-600 mt-1 block">{errors.location_id}</span>
+                            ) : (
+                                <span className="text-[11px] text-slate-400 mt-1 block">
+                                    Shown on the cashier POS search results so staff can find the item.
+                                </span>
+                            )}
                         </div>
                     </div>
 
@@ -1424,84 +1498,14 @@ export default function ProductsIndex({
                 </form>
             </Modal>
 
-            {/* QUICK STOCK ADJUSTMENT MODAL */}
-            <Modal
-                title={
-                    <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
-                        <InboxOutlined className="text-emerald-600 text-lg" />
-                        <span>Update Stock Quantity - {stockModalProduct?.brand_name}</span>
-                    </div>
-                }
-                open={Boolean(stockModalProduct)}
-                onCancel={() => setStockModalProduct(null)}
-                onOk={handleSaveStock}
-                confirmLoading={isSubmittingStock}
-                okText="Save Stock Count"
-                cancelText="Cancel"
-                okButtonProps={{ className: 'bg-emerald-600 hover:bg-emerald-700 font-bold' }}
-                destroyOnClose
-            >
-                {stockModalProduct && (
-                    <div className="space-y-4 py-2">
-                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                            <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
-                                <span>Base Packaging Unit:</span>
-                                <span className="font-bold text-slate-700">
-                                    {stockModalProduct.base_unit?.unit_of_measure?.name || 'Piece'} ({stockModalProduct.base_unit?.unit_of_measure?.short_code || 'pc'})
-                                </span>
-                            </div>
-                            <div className="flex items-center justify-between text-xs text-slate-500">
-                                <span>Recorded Inventory Balance:</span>
-                                <span className="font-mono font-bold text-slate-900 text-sm">
-                                    {(stockModalProduct.total_stock ?? 0).toLocaleString()} {stockModalProduct.base_unit?.unit_of_measure?.short_code || 'pcs'}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                                New Total Stock Quantity ({stockModalProduct.base_unit?.unit_of_measure?.short_code || 'pcs'})
-                            </label>
-                            <InputNumber
-                                min={0}
-                                precision={0}
-                                value={stockQty}
-                                onChange={(val) => setStockQty(val ?? 0)}
-                                className="w-full text-lg font-bold"
-                                size="large"
-                                autoFocus
-                            />
-                            <div className="flex items-center gap-2 mt-2">
-                                <span className="text-[11px] text-slate-400">Quick count presets:</span>
-                                {[10, 50, 100, 200, 500].map((preset) => (
-                                    <button
-                                        key={preset}
-                                        type="button"
-                                        onClick={() => setStockQty(preset)}
-                                        className="text-xs px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono font-semibold"
-                                    >
-                                        {preset}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                                Reason / Reference Notes
-                            </label>
-                            <Input
-                                placeholder="e.g. Physical inventory count, direct shelf delivery, lot adjustment"
-                                value={stockNotes}
-                                onChange={(e) => setStockNotes(e.target.value)}
-                            />
-                            <p className="text-[11px] text-slate-400 mt-1">
-                                Automatically logs a stock movement record in the inventory ledger with before and after balances.
-                            </p>
-                        </div>
-                    </div>
-                )}
-            </Modal>
+            {/* QUICK STOCK ACTIONS */}
+            <ReceiveBatchModal product={receiveBatchProduct} onClose={() => setReceiveBatchProduct(null)} />
+            <AdjustBatchModal product={adjustBatchProduct} onClose={() => setAdjustBatchProduct(null)} />
+            <StockInOutModal
+                product={stockModal?.product ?? null}
+                initialMode={stockModal?.mode}
+                onClose={() => setStockModal(null)}
+            />
         </AdminLayout>
     );
 }
