@@ -480,39 +480,60 @@ export default function ProductsIndex({
             },
         },
         {
-            title: 'Department',
-            dataIndex: 'product_type',
-            key: 'product_type',
-            render: (type: ProductType, record: Product) => {
-                if (type === 'medicine') {
-                    return (
-                        <div className="space-y-1">
-                            <Tag color="green" className="font-bold text-[10px] uppercase px-1.5 py-0.2">
+            title: 'Department & Pricing',
+            key: 'department_pricing',
+            onCell: () => ({ style: { minWidth: 180 } }),
+            render: (_: any, record: Product) => {
+                const type = record.product_type;
+                const department =
+                    type === 'medicine' ? (
+                        <div className="flex flex-wrap gap-1">
+                            <Tag color="green" className="font-bold text-[10px] uppercase m-0">
                                 💊 Medicine
                             </Tag>
                             {record.classification === 'prescription' ? (
-                                <Tag color="orange" className="font-semibold text-[10px] flex items-center gap-1 w-fit">
-                                    <FileProtectOutlined /> Rx Prescription
+                                <Tag color="orange" className="font-semibold text-[10px] m-0 inline-flex items-center gap-1">
+                                    <FileProtectOutlined /> Rx
                                 </Tag>
                             ) : (
-                                <Tag color="blue" className="font-semibold text-[10px]">
+                                <Tag color="blue" className="font-semibold text-[10px] m-0">
                                     OTC
                                 </Tag>
                             )}
                         </div>
-                    );
-                }
-                if (type === 'grocery') {
-                    return (
-                        <Tag color="cyan" className="font-bold text-xs px-2 py-0.5">
+                    ) : type === 'grocery' ? (
+                        <Tag color="cyan" className="font-bold text-[10px] uppercase m-0">
                             🛒 Grocery / Care
                         </Tag>
+                    ) : (
+                        <Tag color="purple" className="font-bold text-[10px] uppercase m-0">
+                            🩹 Medical Supply
+                        </Tag>
                     );
-                }
+
                 return (
-                    <Tag color="purple" className="font-bold text-xs px-2 py-0.5">
-                        🩹 Medical Supply
-                    </Tag>
+                    <div className="flex flex-col items-start gap-1.5">
+                        {department}
+                        <div className="flex flex-col items-start gap-1">
+                            {record.units && record.units.length > 0 ? (
+                                record.units.map((u) => (
+                                    <span
+                                        key={u.id || u.unit_of_measure_id}
+                                        className={`block text-[11px] px-2 py-0.5 rounded-md font-mono font-semibold border whitespace-nowrap ${
+                                            u.is_base_unit
+                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                                : 'bg-slate-50 text-slate-700 border-slate-200'
+                                        }`}
+                                    >
+                                        ₱{Number(u.price).toFixed(2)} / {u.unit_of_measure?.short_code || 'unit'}
+                                        {u.is_base_unit && <span className="text-[10px] text-emerald-600 ml-1">★ Base</span>}
+                                    </span>
+                                ))
+                            ) : (
+                                <span className="text-xs text-slate-400">No units set</span>
+                            )}
+                        </div>
+                    </div>
                 );
             },
         },
@@ -534,31 +555,6 @@ export default function ProductsIndex({
                                 Non-Discountable
                             </Tag>
                         </Tooltip>
-                    )}
-                </div>
-            ),
-        },
-        {
-            title: 'Dispensing Units & Pricing',
-            key: 'units',
-            render: (_: any, record: Product) => (
-                <div className="flex flex-wrap gap-1 max-w-sm">
-                    {record.units && record.units.length > 0 ? (
-                        record.units.map((u) => (
-                            <span
-                                key={u.id || u.unit_of_measure_id}
-                                className={`text-[11px] px-2 py-0.5 rounded-md font-mono font-semibold border ${
-                                    u.is_base_unit
-                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                        : 'bg-slate-50 text-slate-700 border-slate-200'
-                                }`}
-                            >
-                                ₱{Number(u.price).toFixed(2)} / {u.unit_of_measure?.short_code || 'unit'}
-                                {u.is_base_unit && <span className="text-[10px] text-emerald-600 ml-1">★ Base</span>}
-                            </span>
-                        ))
-                    ) : (
-                        <span className="text-xs text-slate-400">No units set</span>
                     )}
                 </div>
             ),
@@ -844,7 +840,7 @@ export default function ProductsIndex({
                         dataSource={products}
                         rowKey="id"
                         // Horizontal scroll on small screens; columns keep their natural width.
-                        scroll={{ x: 'max-content' }}
+                        // scroll={{ x: 'max-content' }}
                         pagination={{
                             pageSize: 10,
                             showTotal: (total) => `Total ${total} items`,
