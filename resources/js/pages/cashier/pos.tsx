@@ -1053,14 +1053,14 @@ export default function PosTerminal({
                     {/* PRODUCTS GRID / LIST */}
                     <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
                         {isFetchingProducts ? (
-                            <div className="h-full min-h-[220px] bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-slate-600 gap-2 shadow-2xs">
+                            <div className="h-full min-h-55 bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-slate-600 gap-2 shadow-2xs">
                                 <LoadingOutlined className="text-3xl text-emerald-600" />
                                 <p className="text-sm font-bold text-slate-700 m-0">
                                     Loading live inventory...
                                 </p>
                             </div>
                         ) : !hasSearched ? (
-                            <div className="h-full min-h-[220px] bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-center px-6 text-slate-600 shadow-2xs">
+                            <div className="h-full min-h-55 bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-center px-6 text-slate-600 shadow-2xs">
                                 <div className="h-12 w-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-3">
                                     <BarcodeOutlined className="text-2xl text-emerald-600" />
                                 </div>
@@ -1173,7 +1173,7 @@ export default function PosTerminal({
                                                     type="button"
                                                     disabled={isOutOfStock}
                                                     onClick={() => addToCart(product, unit)}
-                                                    className={`px-3.5 py-2 rounded-xl border text-left transition-all group min-w-[78px] ${
+                                                    className={`px-3.5 py-2 rounded-xl border text-left transition-all group min-w-19.5 ${
                                                         isOutOfStock
                                                             ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                                                             : 'bg-emerald-50/60 hover:bg-emerald-600 border-emerald-300 hover:border-emerald-600 text-slate-900 hover:text-white cursor-pointer shadow-2xs active:scale-95'
@@ -1401,7 +1401,7 @@ export default function PosTerminal({
                                             </div>
 
                                             {/* Line Total */}
-                                            <div className="text-right shrink-0 min-w-[74px]">
+                                            <div className="text-right shrink-0 min-w-18.5">
                                                 {manualDisc > 0 ? (
                                                     <>
                                                         <p className="font-mono text-[10.5px] text-slate-400 line-through m-0 leading-tight">
@@ -2001,7 +2001,7 @@ export default function PosTerminal({
                                     </div>
                                 }
                                 rules={[{ required: true, message: 'Please enter cash tendered' }]}
-                                className="!mb-3 w-full"
+                                className="mb-3! w-full"
                             >
                                 <InputNumber
                                     min={0}
