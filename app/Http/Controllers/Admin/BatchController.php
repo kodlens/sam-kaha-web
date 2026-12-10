@@ -21,7 +21,9 @@ class BatchController extends Controller
      */
     public function index(Request $request): Response
     {
-        $search = $request->input('search');
+        $search = trim((string) $request->input('search', ''));
+        $perPage = (int) $request->input('per_page', 10);
+        $perPage = in_array($perPage, [10, 20, 50, 100], true) ? $perPage : 10;
         $status = $request->input('status');
         $urgency = $request->input('urgency');
         $productId = $request->input('product_id');
@@ -72,15 +74,22 @@ class BatchController extends Controller
         }
 
         // FEFO Ordering: batches expiring earliest appear first!
-        $batches = $query->orderBy('expiry_date', 'asc')->get();
+        // Server-side pagination: only the requested page is loaded and sent to the client.
+        $batches = $query->orderBy('expiry_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->paginate($perPage)
+            ->withQueryString();
 
         // Calculate summary KPI statistics
-        $allBatches = ProductBatch::all();
-        $totalBatches = $allBatches->count();
-        $totalUnitsInStock = $allBatches->sum('quantity_remaining');
-        $totalInventoryValue = $allBatches->reduce(function ($carry, $b) {
-            return $carry + ((float) $b->unit_cost * (int) $b->quantity_remaining);
-        }, 0);
+        // Aggregated in SQL instead of loading every batch into memory.
+        $totals = ProductBatch::query()
+            ->selectRaw('COUNT(*) as total_batches')
+            ->selectRaw('COALESCE(SUM(quantity_remaining), 0) as total_units')
+            ->selectRaw('COALESCE(SUM(unit_cost * quantity_remaining), 0) as total_value')
+            ->first();
+        $totalBatches = (int) $totals->total_batches;
+        $totalUnitsInStock = (int) $totals->total_units;
+        $totalInventoryValue = (float) $totals->total_value;
 
         $criticalExpiryCount = ProductBatch::where('quantity_remaining', '>', 0)
             ->whereBetween('expiry_date', [$now->toDateString(), $now->copy()->addDays(30)->toDateString()])
@@ -116,7 +125,8 @@ class BatchController extends Controller
                 'quarantinedCount' => $quarantinedCount,
             ],
             'filters' => [
-                'search' => $search ?? '',
+                'search' => $search,
+                'per_page' => $perPage,
                 'status' => $status ?? 'all',
                 'urgency' => $urgency ?? '',
                 'product_id' => $productId ?? '',

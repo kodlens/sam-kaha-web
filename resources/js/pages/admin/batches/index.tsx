@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import AdminLayout from '@/layouts/admin-layout';
 import {
@@ -37,7 +37,12 @@ import type { Product, ProductBatch } from '@/types/pharmacy';
 import { autoLotPreview } from '@/components/product-stock-modals';
 
 interface BatchesPageProps {
-    batches: ProductBatch[];
+    batches: {
+        data: ProductBatch[];
+        current_page: number;
+        per_page: number;
+        total: number;
+    };
     products: Product[];
     metrics: {
         totalBatches: number;
@@ -50,6 +55,7 @@ interface BatchesPageProps {
     };
     filters: {
         search: string;
+        per_page: number;
         status: string;
         urgency: string;
         product_id: string;
@@ -65,6 +71,7 @@ export default function BatchesIndex({
     const [search, setSearch] = useState(filters.search || '');
     const [statusFilter, setStatusFilter] = useState(filters.status || 'all');
     const [urgencyFilter, setUrgencyFilter] = useState(filters.urgency || '');
+    const [tableLoading, setTableLoading] = useState(false);
 
     const [isStockInModalOpen, setIsStockInModalOpen] = useState(false);
     const [autoLot, setAutoLot] = useState(true);
@@ -104,23 +111,51 @@ export default function BatchesIndex({
         reason: 'Recount audit adjustment',
     });
 
-    const handleSearch = (newUrgency?: string, newStatus?: string) => {
-        router.get(
-            '/admin/batches',
-            {
-                search: search || undefined,
-                status: newStatus !== undefined ? (newStatus !== 'all' ? newStatus : undefined) : (statusFilter !== 'all' ? statusFilter : undefined),
-                urgency: newUrgency !== undefined ? (newUrgency !== '' ? newUrgency : undefined) : (urgencyFilter !== '' ? urgencyFilter : undefined),
-            },
-            { preserveState: true, replace: true }
-        );
+    // Every search, filter and page change is a server-side query.
+    // Only the table data and filters are reloaded; the rest of the page props stay as they are.
+    const fetchBatches = (params: Record<string, string | number | undefined>) => {
+        router.get('/admin/batches', params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+            only: ['batches', 'filters'],
+            onStart: () => setTableLoading(true),
+            onFinish: () => setTableLoading(false),
+        });
     };
+
+    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const handleSearch = (newUrgency?: string, newStatus?: string, page = 1, perPage = batches.per_page) => {
+        // Cancel any pending live-search so the same query isn't sent twice.
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        const activeStatus = newStatus !== undefined ? newStatus : statusFilter;
+        const activeUrgency = newUrgency !== undefined ? newUrgency : urgencyFilter;
+        fetchBatches({
+            search: search.trim() || undefined,
+            status: activeStatus !== 'all' ? activeStatus : undefined,
+            urgency: activeUrgency !== '' ? activeUrgency : undefined,
+            page: page > 1 ? page : undefined,
+            per_page: perPage !== 10 ? perPage : undefined,
+        });
+    };
+
+    // Live search: query the server shortly after the user stops typing.
+    useEffect(() => {
+        if (search.trim() === (filters.search || '')) return;
+        debounceRef.current = setTimeout(() => handleSearch(), 400);
+        return () => {
+            if (debounceRef.current) clearTimeout(debounceRef.current);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [search]);
 
     const handleReset = () => {
         setSearch('');
         setStatusFilter('all');
         setUrgencyFilter('');
-        router.get('/admin/batches', {}, { preserveState: true, replace: true });
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        fetchBatches({});
     };
 
     const openStockInModal = () => {
@@ -602,11 +637,18 @@ export default function BatchesIndex({
                 <Card className="rounded-2xl border-slate-200 shadow-xs overflow-hidden" styles={{ body: { padding: 0 } }}>
                     <Table
                         columns={columns}
-                        dataSource={batches}
+                        dataSource={batches.data}
                         rowKey="id"
+                        loading={tableLoading}
                         pagination={{
-                            pageSize: 10,
+                            current: batches.current_page,
+                            pageSize: batches.per_page,
+                            total: batches.total,
+                            showSizeChanger: true,
+                            pageSizeOptions: [10, 20, 50, 100],
                             showTotal: (total) => `Total ${total} inventory batches tracked`,
+                            onChange: (page, pageSize) =>
+                                handleSearch(undefined, undefined, pageSize !== batches.per_page ? 1 : page, pageSize),
                         }}
                     />
                 </Card>
