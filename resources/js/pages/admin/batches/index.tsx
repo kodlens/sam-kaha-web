@@ -29,13 +29,9 @@ import {
     ReloadOutlined,
     WarningOutlined,
     StopOutlined,
-    CheckCircleOutlined,
-    DollarOutlined,
     InboxOutlined,
     MedicineBoxOutlined,
     ShoppingCartOutlined,
-    SafetyCertificateOutlined,
-    ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import type { Product, ProductBatch } from '@/types/pharmacy';
 import { autoLotPreview } from '@/components/product-stock-modals';
@@ -535,7 +531,7 @@ export default function BatchesIndex({
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
                         <div className="sm:col-span-5">
                             <Input
-                                placeholder="Search by batch number, medicine name, supplier, or invoice..."
+                                placeholder="Search by barcode, batch number, medicine name, supplier, or invoice..."
                                 prefix={<SearchOutlined className="text-slate-400" />}
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}

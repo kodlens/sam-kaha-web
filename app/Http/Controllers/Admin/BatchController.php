@@ -38,7 +38,9 @@ class BatchController extends Controller
                     ->orWhereHas('product', function ($pq) use ($search) {
                         $pq->where('brand_name', 'like', "%{$search}%")
                             ->orWhere('generic_name', 'like', "%{$search}%")
-                            ->orWhere('sku', 'like', "%{$search}%");
+                            ->orWhere('sku', 'like', "%{$search}%")
+                            ->orWhere('barcode', 'like', "%{$search}%")
+                            ->orWhereHas('units', fn ($uq) => $uq->where('barcode', 'like', "%{$search}%"));
                     });
             });
         }
