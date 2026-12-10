@@ -202,6 +202,10 @@ export const ReceiveBatchModal: React.FC<{ product: Product | null; onClose: () 
         );
     };
 
+    //button enable/disable for New batch
+    const receiveDisabled = (!autoLot && !batchNumber.trim()) || !expiryDate || !baseQty;
+
+
     return (
         <Modal
             open
@@ -210,9 +214,12 @@ export const ReceiveBatchModal: React.FC<{ product: Product | null; onClose: () 
             confirmLoading={saving}
             okText="Receive Batch"
             okButtonProps={{
-                className: 'bg-amber-600 hover:bg-amber-500 font-bold',
-                disabled: (!autoLot && !batchNumber.trim()) || !expiryDate || !baseQty,
+                disabled: receiveDisabled,
+                className: receiveDisabled
+                    ? 'bg-slate-200 text-slate-400 font-bold cursor-not-allowed'
+                    : 'bg-amber-600 hover:bg-amber-500 font-bold text-white',
             }}
+
             width={560}
             destroyOnHidden
             title={
