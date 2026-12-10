@@ -877,11 +877,21 @@ export default function ProductsIndex({
                 }
                 open={isModalOpen}
                 onCancel={() => setIsModalOpen(false)}
+                maskClosable={false}
                 footer={null}
                 width={760}
                 className="rounded-2xl"
             >
-                <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+                <form
+                    onSubmit={handleSubmit}
+                    onKeyDown={(e) => {
+                        // Prevent Enter inside inputs from submitting the form (and closing the modal)
+                        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+                            e.preventDefault();
+                        }
+                    }}
+                    className="space-y-4 pt-2"
+                >
                     {/* DEPARTMENT SELECTOR RADIO */}
                     <div className="p-3 bg-slate-100 rounded-xl flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-700 uppercase">Product Department:</span>
