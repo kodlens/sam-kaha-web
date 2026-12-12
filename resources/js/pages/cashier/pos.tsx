@@ -1215,8 +1215,8 @@ export default function PosTerminal({
                     <div className="pb-2.5 border-b border-slate-200 flex items-center justify-between shrink-0">
                         <div className="flex items-center gap-2">
                             <ShoppingCartOutlined className="text-emerald-600 text-lg" />
-                            <h3 className="text-slate-900 font-extrabold text-sm sm:text-base m-0">Current Order</h3>
-                            <Tag color="green" className="font-mono font-bold text-xs m-0">
+                            <h3 className="text-slate-900 font-extrabold text-base sm:text-lg m-0">Current Order</h3>
+                            <Tag color="green" className="font-mono font-bold text-sm m-0">
                                 {cart.reduce((sum, item) => sum + item.quantity, 0)} items
                             </Tag>
                         </div>
@@ -1275,6 +1275,15 @@ export default function PosTerminal({
                                 const isPriceOverridden =
                                     Math.round(Number(item.unit_price) * 100) !==
                                     Math.round(catalogPrice * 100);
+                                const stockTotal = Number(
+                                    item.product.total_stock_base ?? item.product.total_stock ?? 0,
+                                );
+                                const inCartBase = cart
+                                    .filter((c) => c.product_id === item.product_id)
+                                    .reduce((sum, c) => sum + c.quantity * Number(c.conversion_factor || 1), 0);
+                                const stockLeft = Math.max(0, stockTotal - inCartBase);
+                                const baseUnitCode =
+                                    item.product.base_unit?.unit_of_measure?.short_code || 'pcs';
                                 const commitPrice = () => {
                                     updateItemPrice(item.cart_id, priceDraft);
                                     setEditingPriceCartId(null);
@@ -1283,21 +1292,21 @@ export default function PosTerminal({
                                 return (
                                     <div
                                         key={item.cart_id}
-                                        className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2"
+                                        className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2"
                                     >
                                         <div className="flex items-center justify-between gap-2.5">
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center gap-1.5">
-                                                    <p className="font-extrabold text-slate-900 text-xs sm:text-sm m-0 truncate">
+                                                    <p className="font-extrabold text-slate-900 text-sm sm:text-base m-0 truncate">
                                                         {item.product.brand_name}
                                                     </p>
                                                     {item.requires_prescription && (
-                                                        <Tag color="red" className="text-[9px] font-bold m-0 px-1 py-0">Rx</Tag>
+                                                        <Tag color="red" className="text-[11px] font-bold m-0 px-1 py-0">Rx</Tag>
                                                     )}
                                                 </div>
-                                                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">
+                                                <div className="text-sm text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">
                                                     {isPriceOverridden && (
-                                                        <span className="font-mono text-[11px] text-slate-400 line-through">
+                                                        <span className="font-mono text-sm text-slate-400 line-through">
                                                             ₱{catalogPrice.toFixed(2)}
                                                         </span>
                                                     )}
@@ -1312,30 +1321,30 @@ export default function PosTerminal({
                                                             }
                                                         }}
                                                         title="Click to change price"
-                                                        className={`inline-flex items-center gap-1 rounded px-1 font-mono font-bold cursor-pointer border border-dashed transition-colors ${
+                                                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-base font-bold cursor-pointer border border-dashed transition-colors ${
                                                             isPriceOverridden
                                                                 ? 'border-blue-300 bg-blue-50 text-blue-700 hover:border-blue-500'
-                                                                : 'border-transparent text-emerald-700 hover:border-emerald-400'
+                                                                : 'border-emerald-300 bg-white text-emerald-700 hover:border-emerald-500 hover:bg-emerald-50'
                                                         }`}
                                                     >
                                                         ₱{Number(item.unit_price).toFixed(2)}
-                                                        <EditOutlined className="text-[10px]" />
+                                                        <EditOutlined className="text-sm" />
                                                     </button>
                                                     {isPriceOverridden && (
-                                                        <Tag color="blue" className="text-[9px] font-bold m-0 px-1 py-0 leading-4">
+                                                        <Tag color="blue" className="text-xs font-bold m-0 px-1.5 py-0.5">
                                                             Price Changed
                                                         </Tag>
                                                     )}
                                                     <span>/ {item.unit_of_measure?.name || 'Unit'}</span>
                                                     {Number(item.conversion_factor) > 1 && (
-                                                        <span className="text-[11px] text-slate-500">
+                                                        <span className="text-xs text-slate-500">
                                                             ({item.conversion_factor} pcs)
                                                         </span>
                                                     )}
                                                 </div>
-                                                <div className="mt-1 flex items-center gap-1.5">
+                                                <div className="mt-1.5 flex items-center gap-1.5">
                                                     {manualDisc > 0 ? (
-                                                        <div className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-800">
+                                                        <div className="inline-flex items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-bold text-amber-800">
                                                             <button
                                                                 type="button"
                                                                 onClick={() =>
@@ -1356,10 +1365,10 @@ export default function PosTerminal({
                                                             <button
                                                                 type="button"
                                                                 onClick={() => clearItemDiscount(item.cart_id)}
-                                                                className="ml-0.5 text-amber-700 hover:text-red-600 cursor-pointer"
+                                                                className="ml-1 h-6 w-6 rounded flex items-center justify-center text-amber-700 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                                                                 title="Remove item discount"
                                                             >
-                                                                <CloseOutlined className="text-[9px]" />
+                                                                <CloseOutlined className="text-sm" />
                                                             </button>
                                                         </div>
                                                     ) : (
@@ -1370,9 +1379,9 @@ export default function PosTerminal({
                                                                     isEditingDisc ? null : item.cart_id,
                                                                 )
                                                             }
-                                                            className="inline-flex items-center gap-1 rounded-md border border-dashed border-slate-300 bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 hover:border-emerald-500 hover:text-emerald-700 transition-colors cursor-pointer"
+                                                            className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-slate-400 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 hover:border-emerald-500 hover:text-emerald-700 transition-colors cursor-pointer"
                                                         >
-                                                            <TagOutlined className="text-[10px]" />
+                                                            <TagOutlined className="text-sm" />
                                                             <span>+ Discount</span>
                                                         </button>
                                                     )}
@@ -1380,46 +1389,61 @@ export default function PosTerminal({
                                             </div>
 
                                             {/* Quantity Stepper */}
-                                            <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg p-0.5 shadow-2xs">
+                                            <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg p-1 shadow-2xs shrink-0">
                                                 <button
                                                     type="button"
                                                     onClick={() => updateQuantity(item.cart_id, -1)}
-                                                    className="h-6 w-6 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs cursor-pointer"
+                                                    title="Decrease quantity"
+                                                    className="h-9 w-9 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-base cursor-pointer"
                                                 >
                                                     <MinusOutlined />
                                                 </button>
-                                                <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm w-7 text-center">
+                                                <span className="font-mono font-extrabold text-slate-900 text-lg w-9 text-center">
                                                     {item.quantity}
                                                 </span>
                                                 <button
                                                     type="button"
                                                     onClick={() => updateQuantity(item.cart_id, 1)}
-                                                    className="h-6 w-6 rounded bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-700 flex items-center justify-center text-xs cursor-pointer"
+                                                    title="Increase quantity"
+                                                    className="h-9 w-9 rounded-md bg-slate-100 hover:bg-emerald-100 hover:text-emerald-700 text-slate-700 flex items-center justify-center text-base cursor-pointer"
                                                 >
                                                     <PlusOutlined />
                                                 </button>
                                             </div>
 
                                             {/* Line Total */}
-                                            <div className="text-right shrink-0 min-w-18.5">
+                                            <div className="text-right shrink-0 min-w-24">
+                                                <p
+                                                    className={`font-mono text-sm font-bold m-0 leading-tight whitespace-nowrap px-1.5 py-0.5 rounded-md inline-block border ${
+                                                        stockLeft <= 0
+                                                            ? 'bg-red-50 text-red-700 border-red-200'
+                                                            : stockLeft <= 20
+                                                              ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                    }`}
+                                                    title="Stock remaining after this order"
+                                                >
+                                                    Stock: <span className="font-extrabold">{stockLeft}</span>{' '}
+                                                    <span className="text-xs font-semibold">{baseUnitCode}</span>
+                                                </p>
                                                 {manualDisc > 0 ? (
                                                     <>
-                                                        <p className="font-mono text-[10.5px] text-slate-400 line-through m-0 leading-tight">
+                                                        <p className="font-mono text-xs text-slate-400 line-through m-0 leading-tight mt-0.5">
                                                             ₱{Number(item.subtotal).toFixed(2)}
                                                         </p>
-                                                        <p className="font-mono font-extrabold text-emerald-700 text-xs sm:text-sm m-0 leading-tight">
+                                                        <p className="font-mono font-extrabold text-emerald-700 text-base sm:text-lg m-0 leading-tight">
                                                             ₱{lineNet.toFixed(2)}
                                                         </p>
                                                     </>
                                                 ) : (
-                                                    <p className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm m-0">
+                                                    <p className="font-mono font-extrabold text-slate-900 text-base sm:text-lg m-0 leading-tight mt-0.5">
                                                         ₱{Number(item.subtotal).toFixed(2)}
                                                     </p>
                                                 )}
                                                 <button
                                                     type="button"
                                                     onClick={() => removeFromCart(item.cart_id)}
-                                                    className="text-[11px] font-semibold text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                                                    className="text-xs font-semibold text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
                                                 >
                                                     Remove
                                                 </button>
@@ -1428,8 +1452,8 @@ export default function PosTerminal({
 
                                         {/* Inline Price Override Editor */}
                                         {isEditingPrice && (
-                                            <div className="rounded-lg border border-blue-200 bg-white p-2 space-y-1.5">
-                                                <div className="flex items-center justify-between text-[11px]">
+                                            <div className="rounded-lg border border-blue-200 bg-white p-2.5 space-y-2">
+                                                <div className="flex items-center justify-between text-sm">
                                                     <span className="font-bold text-slate-700">
                                                         Change Price / {item.unit_of_measure?.name || 'Unit'}
                                                     </span>
@@ -1439,7 +1463,7 @@ export default function PosTerminal({
                                                 </div>
                                                 <div className="flex items-center gap-1.5">
                                                     <InputNumber
-                                                        size="small"
+                                                        size="large"
                                                         min={0.01}
                                                         step={1}
                                                         precision={2}
@@ -1453,18 +1477,18 @@ export default function PosTerminal({
                                                         autoFocus
                                                     />
                                                     <Button
-                                                        size="small"
+                                                        size="large"
                                                         type="primary"
                                                         onClick={commitPrice}
                                                         disabled={!priceDraft || priceDraft <= 0}
-                                                        className="bg-blue-600 hover:bg-blue-500 font-bold text-[11px]"
+                                                        className="bg-blue-600 hover:bg-blue-500 font-bold text-sm"
                                                     >
                                                         Apply
                                                     </Button>
                                                     <Button
-                                                        size="small"
+                                                        size="large"
                                                         onClick={() => setEditingPriceCartId(null)}
-                                                        className="text-[11px]"
+                                                        className="text-sm"
                                                     >
                                                         Cancel
                                                     </Button>
@@ -1476,7 +1500,7 @@ export default function PosTerminal({
                                                             updateItemPrice(item.cart_id, null);
                                                             setEditingPriceCartId(null);
                                                         }}
-                                                        className="text-[10.5px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                                                        className="text-sm font-semibold text-red-600 hover:text-red-700 cursor-pointer"
                                                     >
                                                         Reset to regular price (₱{catalogPrice.toFixed(2)})
                                                     </button>
@@ -1486,15 +1510,15 @@ export default function PosTerminal({
 
                                         {/* Inline Per-Product Discount Editor */}
                                         {isEditingDisc && (
-                                            <div className="rounded-lg border border-emerald-200 bg-white p-2 space-y-1.5">
+                                            <div className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-2">
                                                 <div className="flex items-center gap-1.5">
-                                                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold shrink-0">
+                                                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-sm font-bold shrink-0">
                                                         <button
                                                             type="button"
                                                             onClick={() =>
                                                                 updateItemDiscount(item.cart_id, 'percent', discVal)
                                                             }
-                                                            className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                                            className={`px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
                                                                 discType === 'percent'
                                                                     ? 'bg-emerald-600 text-white'
                                                                     : 'text-slate-600 hover:text-slate-900'
@@ -1507,7 +1531,7 @@ export default function PosTerminal({
                                                             onClick={() =>
                                                                 updateItemDiscount(item.cart_id, 'fixed', discVal)
                                                             }
-                                                            className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                                            className={`px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
                                                                 discType === 'fixed'
                                                                     ? 'bg-emerald-600 text-white'
                                                                     : 'text-slate-600 hover:text-slate-900'
@@ -1518,7 +1542,7 @@ export default function PosTerminal({
                                                     </div>
 
                                                     <InputNumber
-                                                        size="small"
+                                                        size="large"
                                                         min={0}
                                                         max={discType === 'percent' ? 100 : Number(item.subtotal)}
                                                         step={discType === 'percent' ? 1 : 1}
@@ -1539,17 +1563,17 @@ export default function PosTerminal({
                                                     />
 
                                                     <Button
-                                                        size="small"
+                                                        size="large"
                                                         type="primary"
                                                         onClick={() => setEditingDiscountCartId(null)}
-                                                        className="bg-emerald-600 hover:bg-emerald-500 font-bold text-[11px]"
+                                                        className="bg-emerald-600 hover:bg-emerald-500 font-bold text-sm"
                                                     >
                                                         Done
                                                     </Button>
                                                 </div>
 
                                                 <div className="flex flex-wrap items-center justify-between gap-1">
-                                                    <div className="flex flex-wrap items-center gap-1">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
                                                         {(discType === 'percent'
                                                             ? [5, 10, 15, 20, 50]
                                                             : [5, 10, 15, 20, 50, 100]
@@ -1575,7 +1599,7 @@ export default function PosTerminal({
                                                                             preset,
                                                                         )
                                                                     }
-                                                                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                                                    className={`rounded-md border px-3 py-1.5 font-mono text-sm font-bold ${
                                                                         exceedsLine
                                                                             ? 'border-slate-100 bg-slate-50 text-slate-300 cursor-not-allowed'
                                                                             : isActive
@@ -1593,7 +1617,7 @@ export default function PosTerminal({
                                                         <button
                                                             type="button"
                                                             onClick={() => clearItemDiscount(item.cart_id)}
-                                                            className="text-[10.5px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                                                            className="text-sm font-semibold text-red-600 hover:text-red-700 cursor-pointer"
                                                         >
                                                             Clear
                                                         </button>
