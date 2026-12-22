@@ -396,56 +396,96 @@ export default function PosTerminal({
     };
 
     // Update cart item quantity with strict stock bounds check
-    const updateQuantity = (cartId: string, delta: number) => {
-        setCart((prev) => {
-            const targetItem = prev.find((item) => item.cart_id === cartId);
-            if (!targetItem) return prev;
+    // Set an exact quantity for a cart line, capped by stock shared across lines of the same product
+    const setItemQuantity = (cartId: string, requestedQty: number) => {
+        const targetItem = cart.find((item) => item.cart_id === cartId);
+        if (!targetItem) return;
 
-            if (delta > 0) {
-                const availableBaseUnits = Number(
-                    targetItem.product.total_stock_base ?? targetItem.product.total_stock ?? 0
+        let newQty = Math.max(1, Math.floor(Number(requestedQty) || 0));
+
+        // Only enforce the stock cap when increasing (decreasing is always allowed)
+        if (newQty > Number(targetItem.quantity)) {
+            const availableBaseUnits = Number(
+                targetItem.product.total_stock_base ?? targetItem.product.total_stock ?? 0
+            );
+            const otherLinesBaseUnits = cart
+                .filter((item) => item.product_id === targetItem.product_id && item.cart_id !== cartId)
+                .reduce((sum, item) => sum + item.quantity * item.conversion_factor, 0);
+            const factor = Number(targetItem.conversion_factor || 1);
+            const maxQty = Math.floor((availableBaseUnits - otherLinesBaseUnits) / factor);
+
+            if (newQty > maxQty) {
+                const capped = Math.max(Number(targetItem.quantity), maxQty);
+                message.warning(
+                    `Cannot add more "${targetItem.product.brand_name}": Maximum available stock is ${availableBaseUnits} base units` +
+                        (capped !== Number(targetItem.quantity) ? ` (set to ${capped}).` : '.')
                 );
-                const currentProductCartBaseUnits = prev
-                    .filter((item) => item.product_id === targetItem.product_id)
-                    .reduce((sum, item) => sum + item.quantity * item.conversion_factor, 0);
-
-                const additionalBaseUnits = Number(targetItem.conversion_factor || 1);
-
-                if (currentProductCartBaseUnits + additionalBaseUnits > availableBaseUnits) {
-                    message.warning(
-                        `Cannot add more "${targetItem.product.brand_name}": Maximum available stock is ${availableBaseUnits} base units.`
-                    );
-                    return prev;
-                }
+                newQty = capped;
             }
+        }
 
-            return prev
-                .map((item) => {
-                    if (item.cart_id === cartId) {
-                        const newQty = Number(item.quantity) + delta;
-                        if (newQty <= 0) return null;
-                        const unitPrice = Number(item.unit_price) || 0;
-                        const nextSubtotal = Math.round(newQty * unitPrice * 100) / 100;
-                        const discType = item.discount_type === 'fixed' ? 'fixed' : 'percent';
-                        const rawDiscVal = Math.max(0, Number(item.discount_value || 0));
-                        const clampedDiscVal =
-                            discType === 'percent'
-                                ? Math.min(100, rawDiscVal)
-                                : Math.min(nextSubtotal, rawDiscVal);
+        if (newQty === Number(targetItem.quantity)) return;
 
-                        return {
-                            ...item,
-                            quantity: newQty,
-                            unit_price: unitPrice,
-                            subtotal: nextSubtotal,
-                            discount_type: discType,
-                            discount_value: clampedDiscVal,
-                        };
-                    }
-                    return item;
-                })
-                .filter(Boolean) as CartItem[];
+        setCart((prev) =>
+            prev.map((item) => {
+                if (item.cart_id !== cartId) return item;
+                const unitPrice = Number(item.unit_price) || 0;
+                const nextSubtotal = Math.round(newQty * unitPrice * 100) / 100;
+                const discType = item.discount_type === 'fixed' ? 'fixed' : 'percent';
+                const rawDiscVal = Math.max(0, Number(item.discount_value || 0));
+                const clampedDiscVal =
+                    discType === 'percent' ? Math.min(100, rawDiscVal) : Math.min(nextSubtotal, rawDiscVal);
+
+                return {
+                    ...item,
+                    quantity: newQty,
+                    unit_price: unitPrice,
+                    subtotal: nextSubtotal,
+                    discount_type: discType,
+                    discount_value: clampedDiscVal,
+                };
+            })
+        );
+    };
+
+    // − / + stepper: − at 1 removes the line
+    const updateQuantity = (cartId: string, delta: number) => {
+        const targetItem = cart.find((item) => item.cart_id === cartId);
+        if (!targetItem) return;
+        const nextQty = Number(targetItem.quantity) + delta;
+        if (nextQty <= 0) {
+            setCart((prev) => prev.filter((item) => item.cart_id !== cartId));
+            return;
+        }
+        setItemQuantity(cartId, nextQty);
+    };
+
+    // Draft text for the typed quantity box, keyed by cart line
+    const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+    const skipQtyCommitRef = useRef(false);
+
+    const clearQtyDraft = (cartId: string) =>
+        setQtyDrafts((prev) => {
+            if (!(cartId in prev)) return prev;
+            const next = { ...prev };
+            delete next[cartId];
+            return next;
         });
+
+    const commitQtyDraft = (cartId: string) => {
+        if (skipQtyCommitRef.current) {
+            skipQtyCommitRef.current = false;
+            clearQtyDraft(cartId);
+            return;
+        }
+        const draft = qtyDrafts[cartId];
+        if (draft !== undefined) {
+            const parsed = parseInt(draft, 10);
+            if (Number.isFinite(parsed) && parsed > 0) {
+                setItemQuantity(cartId, parsed);
+            }
+        }
+        clearQtyDraft(cartId);
     };
 
     const computeItemManualDiscount = useCallback((item: CartItem): number => {
@@ -1451,9 +1491,32 @@ export default function PosTerminal({
                                                 >
                                                     <MinusOutlined />
                                                 </button>
-                                                <span className="font-mono font-extrabold text-slate-900 text-lg w-9 text-center">
-                                                    {item.quantity}
-                                                </span>
+                                                <input
+                                                    type="text"
+                                                    inputMode="numeric"
+                                                    aria-label="Quantity"
+                                                    title="Type a quantity, then press Enter"
+                                                    value={qtyDrafts[item.cart_id] ?? String(item.quantity)}
+                                                    onFocus={(e) => e.currentTarget.select()}
+                                                    onChange={(e) => {
+                                                        const digits = e.target.value.replace(/\D/g, '').slice(0, 5);
+                                                        setQtyDrafts((prev) => ({ ...prev, [item.cart_id]: digits }));
+                                                    }}
+                                                    onBlur={() => commitQtyDraft(item.cart_id)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter') {
+                                                            // Moving focus blurs this input, which commits the draft
+                                                            e.preventDefault();
+                                                            searchInputRef.current?.focus();
+                                                        } else if (e.key === 'Escape') {
+                                                            e.preventDefault();
+                                                            skipQtyCommitRef.current = true;
+                                                            clearQtyDraft(item.cart_id);
+                                                            searchInputRef.current?.focus();
+                                                        }
+                                                    }}
+                                                    className="h-9 w-14 rounded-md border border-slate-200 bg-white text-center font-mono font-extrabold text-slate-900 text-lg outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                                                />
                                                 <button
                                                     type="button"
                                                     onClick={() => updateQuantity(item.cart_id, 1)}
