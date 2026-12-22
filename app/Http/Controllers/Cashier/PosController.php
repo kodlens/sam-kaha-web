@@ -681,18 +681,24 @@ class PosController extends Controller
             ->where("{$txTable}.cashier_id", $request->user()->id)
             ->where("{$txTable}.status", 'completed')
             ->whereBetween("{$txTable}.created_at", [$day->copy()->startOfDay(), $day->copy()->endOfDay()])
-            ->groupBy("{$itemTable}.product_id", "{$itemTable}.unit_of_measure_id")
-            ->selectRaw("
-                {$itemTable}.product_id,
-                {$itemTable}.unit_of_measure_id,
-                SUM({$itemTable}.quantity) as quantity,
-                SUM({$itemTable}.quantity_in_base_units) as quantity_in_base_units,
-                COALESCE(SUM({$itemTable}.subtotal), 0) as gross,
-                COALESCE(SUM({$itemTable}.discount_amount), 0) as discount,
-                COALESCE(SUM({$itemTable}.total_amount), 0) as total,
-                COUNT(DISTINCT {$itemTable}.transaction_id) as tx_count
-            ")
-            ->orderByDesc('total')
+            ->select([
+                "{$itemTable}.id",
+                "{$itemTable}.transaction_id",
+                "{$itemTable}.product_id",
+                "{$itemTable}.unit_of_measure_id",
+                "{$itemTable}.quantity",
+                "{$itemTable}.unit_price",
+                "{$itemTable}.subtotal",
+                "{$itemTable}.discount_amount",
+                "{$itemTable}.total_amount",
+                "{$txTable}.invoice_number",
+                "{$txTable}.payment_method",
+                "{$txTable}.payment_reference",
+                "{$txTable}.created_at as sold_at",
+            ])
+            ->orderByDesc("{$txTable}.created_at")
+            ->orderByDesc("{$txTable}.id")
+            ->orderBy("{$itemTable}.id")
             ->get();
 
         $products = Product::query()
@@ -706,17 +712,21 @@ class PosController extends Controller
             ->keyBy('id');
 
         $items = $rows->map(fn ($row) => [
-            'key' => $row->product_id.'-'.$row->unit_of_measure_id,
+            'key' => (int) $row->id,
+            'transaction_id' => (int) $row->transaction_id,
+            'invoice_number' => $row->invoice_number,
+            'sold_at' => $row->sold_at ? Carbon::parse($row->sold_at)->toIso8601String() : null,
+            'payment_method' => $row->payment_method ?? 'cash',
+            'payment_reference' => $row->payment_reference,
             'product_id' => (int) $row->product_id,
             'unit_of_measure_id' => (int) $row->unit_of_measure_id,
             'product' => $products->get($row->product_id),
             'unit_of_measure' => $units->get($row->unit_of_measure_id),
             'quantity' => (float) $row->quantity,
-            'quantity_in_base_units' => (float) $row->quantity_in_base_units,
-            'gross' => round((float) $row->gross, 2),
-            'discount' => round((float) $row->discount, 2),
-            'total' => round((float) $row->total, 2),
-            'tx_count' => (int) $row->tx_count,
+            'unit_price' => round((float) $row->unit_price, 2),
+            'gross' => round((float) $row->subtotal, 2),
+            'discount' => round((float) $row->discount_amount, 2),
+            'total' => round((float) $row->total_amount, 2),
         ])->values();
 
         return response()->json([
