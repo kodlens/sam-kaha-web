@@ -64,6 +64,11 @@ interface PosProps {
     heldCarts: HeldCart[];
 }
 
+// Wait this long after the last keystroke before searching. Barcode scanners
+// finish typing well within this window and send Enter, which takes over.
+const SEARCH_DEBOUNCE_MS = 350;
+const MIN_SEARCH_CHARS = 2;
+
 export default function PosTerminal({
     cashier,
     shift,
@@ -82,6 +87,7 @@ export default function PosTerminal({
     const [lastFetchedQuery, setLastFetchedQuery] = useState<string>('');
     const searchInputRef = useRef<any>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
+    const debounceTimerRef = useRef<number | null>(null);
 
     // Active Cart
     const [cart, setCart] = useState<CartItem[]>([]);
@@ -159,7 +165,7 @@ export default function PosTerminal({
             query: string;
             department: 'all' | 'medicine' | 'grocery' | 'medical_supply';
             category: string;
-            mode: 'enter' | 'filter';
+            mode: 'enter' | 'filter' | 'search';
         }): Promise<{ barcodeMatched: boolean; matchedProduct?: Product; matchedUnitId?: number }> => {
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort();
@@ -229,8 +235,55 @@ export default function PosTerminal({
         [syncCartStockFromProducts]
     );
 
-    // Trigger search or barcode scan ONLY when Enter is pressed
+    const clearPendingSearch = useCallback(() => {
+        if (debounceTimerRef.current !== null) {
+            window.clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => clearPendingSearch, [clearPendingSearch]);
+
+    // Search-as-you-type (debounced keyword search; never auto-adds to cart).
+    // Barcode scanners type the code in a burst and send Enter, which cancels the
+    // pending debounce and runs the barcode-first path in executeEnterSearch.
+    const handleSearchChange = (value: string) => {
+        setSearchQuery(value);
+        clearPendingSearch();
+
+        const trimmed = value.trim();
+
+        if (!trimmed) {
+            if (selectedCategory === 'all' && selectedSubCategory === 'all') {
+                abortControllerRef.current?.abort();
+                setIsFetchingProducts(false);
+                setDisplayedProducts([]);
+                setHasSearched(false);
+                setLastFetchedQuery('');
+            } else {
+                void fetchPosProducts({
+                    query: '',
+                    department: selectedCategory,
+                    category: selectedSubCategory,
+                    mode: 'filter',
+                });
+            }
+            return;
+        }
+
+        if (trimmed.length < MIN_SEARCH_CHARS) return;
+
+        const department = selectedCategory;
+        const category = selectedSubCategory;
+        debounceTimerRef.current = window.setTimeout(() => {
+            debounceTimerRef.current = null;
+            void fetchPosProducts({ query: trimmed, department, category, mode: 'search' });
+        }, SEARCH_DEBOUNCE_MS);
+    };
+
+    // Enter (barcode scanner or manual): exact barcode match first, then keyword search
     const executeEnterSearch = async () => {
+        clearPendingSearch();
         const trimmed = searchQuery.trim();
 
         // If query is cleared and no department/category filter is active, reset to clean empty view
@@ -921,16 +974,16 @@ export default function PosTerminal({
                                         type="button"
                                         onClick={() => void executeEnterSearch()}
                                         className="cursor-pointer bg-transparent border-none p-0"
-                                        title="Press Enter or click to fetch real-time stock"
+                                        title="Enter: add exact barcode match"
                                     >
                                         <Tag color="green" className="font-mono font-bold text-[11px] m-0 cursor-pointer hover:opacity-90">
                                             Enter ↵
                                         </Tag>
                                     </button>
                                 }
-                                placeholder="Scan Barcode or Type Product Name + Press Enter..."
+                                placeholder="Scan barcode or type product name to search…"
                                 value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
+                                onChange={(e) => handleSearchChange(e.target.value)}
                                 onKeyDown={handleSearchKeyDown}
                                 className="rounded-xl font-medium"
                                 autoFocus
@@ -972,6 +1025,9 @@ export default function PosTerminal({
                                 <button
                                     type="button"
                                     onClick={() => {
+                                        clearPendingSearch();
+                                        abortControllerRef.current?.abort();
+                                        setIsFetchingProducts(false);
                                         setSearchQuery('');
                                         setSelectedCategory('all');
                                         setSelectedSubCategory('all');
@@ -1052,7 +1108,7 @@ export default function PosTerminal({
 
                     {/* PRODUCTS GRID / LIST */}
                     <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
-                        {isFetchingProducts ? (
+                        {isFetchingProducts && displayedProducts.length === 0 ? (
                             <div className="h-full min-h-55 bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-slate-600 gap-2 shadow-2xs">
                                 <LoadingOutlined className="text-3xl text-emerald-600" />
                                 <p className="text-sm font-bold text-slate-700 m-0">
@@ -1068,11 +1124,8 @@ export default function PosTerminal({
                                     Ready to Scan or Search
                                 </p>
                                 <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md m-0">
-                                    Scan a barcode, type a product name and press{' '}
-                                    <span className="font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded font-bold">
-                                        Enter ↵
-                                    </span>
-                                    , or click any category above to view live stock.
+                                    Scan a barcode or start typing a product name, or click any category
+                                    above to view live stock.
                                 </p>
                             </div>
                         ) : displayedProducts.length === 0 ? (
