@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Drawer, Empty, Input, Modal, Pagination, Spin, Tag, message } from 'antd';
-import { HistoryOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownOutlined, HistoryOutlined, ReloadOutlined, SearchOutlined, UpOutlined } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
 import type { Transaction } from '@/types/pharmacy';
@@ -51,6 +51,21 @@ export default function CashierTransactionHistory({
     const [loading, setLoading] = useState<boolean>(false);
     const [data, setData] = useState<HistoryResponse | null>(null);
     const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+    const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+
+    const toggleExpanded = (id: number) => {
+        setExpandedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    // Collapse everything whenever the visible list changes.
+    useEffect(() => {
+        setExpandedIds(new Set());
+    }, [date, page, search]);
 
     const fetchHistory = useCallback(async () => {
         setLoading(true);
@@ -89,6 +104,7 @@ export default function CashierTransactionHistory({
         setSearchDraft('');
         setPage(1);
         setData(null);
+        setExpandedIds(new Set());
     };
 
     const transactions = data?.transactions ?? [];
@@ -191,12 +207,19 @@ export default function CashierTransactionHistory({
                                     0,
                                 );
                                 const hasDiscount = Number(tx.discount_amount || 0) > 0;
+                                const isExpanded = expandedIds.has(tx.id);
                                 return (
-                                    <button
+                                    <div
                                         key={tx.id}
+                                        className={`rounded-xl border bg-white transition-colors ${
+                                            isExpanded ? 'border-emerald-300' : 'border-slate-200 hover:border-emerald-400'
+                                        }`}
+                                    >
+                                    <button
                                         type="button"
                                         onClick={() => setSelectedTx(tx)}
-                                        className="w-full text-left rounded-xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 px-3 py-2 transition-colors cursor-pointer"
+                                        title="View / reprint receipt"
+                                        className="w-full text-left rounded-t-xl hover:bg-emerald-50/40 px-3 pt-2 pb-1 transition-colors cursor-pointer bg-transparent border-0"
                                     >
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="font-mono font-bold text-slate-900 text-xs truncate">
@@ -238,6 +261,52 @@ export default function CashierTransactionHistory({
                                             )}
                                         </div>
                                     </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleExpanded(tx.id);
+                                        }}
+                                        className="w-full flex items-center justify-between px-3 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 bg-transparent border-0 border-t border-dashed border-slate-200 cursor-pointer rounded-b-xl"
+                                    >
+                                        <span>{isExpanded ? 'Hide items' : 'Show items sold'}</span>
+                                        {isExpanded ? <UpOutlined /> : <DownOutlined />}
+                                    </button>
+                                    {isExpanded && (
+                                        <ul className="m-0 list-none px-3 pb-2 pt-1 flex flex-col gap-1.5 border-t border-slate-100 bg-slate-50/60 rounded-b-xl">
+                                            {(tx.items || []).length === 0 ? (
+                                                <li className="text-[11px] text-slate-400">No items recorded.</li>
+                                            ) : (
+                                                (tx.items || []).map((it) => {
+                                                    const p = it.product;
+                                                    const unit = it.unit_of_measure?.short_code || it.unit_of_measure?.name || '';
+                                                    const itemDisc = Number(it.discount_amount || 0) > 0;
+                                                    return (
+                                                        <li key={it.id} className="flex items-start justify-between gap-2">
+                                                            <div className="min-w-0">
+                                                                <p className="m-0 text-xs font-semibold text-slate-800 truncate">
+                                                                    {p?.brand_name || p?.generic_name || `Product #${it.product_id}`}
+                                                                </p>
+                                                                <p className="m-0 text-[10px] text-slate-500 truncate">
+                                                                    {[p?.generic_name, p?.dosage_strength].filter(Boolean).join(' · ')}
+                                                                </p>
+                                                                <p className="m-0 text-[10px] text-slate-500 font-mono">
+                                                                    {Number(it.quantity)} {unit} × {peso(it.unit_price)}
+                                                                    {itemDisc && (
+                                                                        <span className="text-amber-600"> (−{peso(it.discount_amount)})</span>
+                                                                    )}
+                                                                </p>
+                                                            </div>
+                                                            <span className="font-mono text-xs font-bold text-slate-800 shrink-0">
+                                                                {peso(it.total_amount)}
+                                                            </span>
+                                                        </li>
+                                                    );
+                                                })
+                                            )}
+                                        </ul>
+                                    )}
+                                    </div>
                                 );
                             })}
                         </div>

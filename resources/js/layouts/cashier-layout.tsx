@@ -17,6 +17,7 @@ import {
 import type { MenuProps } from 'antd';
 import {
     LogoutOutlined,
+    BarChartOutlined,
     ClockCircleOutlined,
     DashboardOutlined,
     DownloadOutlined,
@@ -32,6 +33,7 @@ import {
     UserOutlined,
 } from '@ant-design/icons';
 import CashierTransactionHistory from '@/components/cashier-transaction-history';
+import CashierSalesReport from '@/components/cashier-sales-report';
 import ChangePasswordModal from '@/components/change-password-modal';
 import ProfileModal from '@/components/profile-modal';
 import PharmaLogo from '@/components/pharma-logo';
@@ -80,6 +82,7 @@ export default function CashierLayout({
 
     // Modal states
     const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+    const [isSalesReportOpen, setIsSalesReportOpen] = useState(false);
     const [isOpenShiftModalOpen, setIsOpenShiftModalOpen] = useState(false);
     const [isCashDropModalOpen, setIsCashDropModalOpen] = useState(false);
     const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
@@ -276,6 +279,13 @@ export default function CashierLayout({
               ]
             : []),
         {
+            key: 'sales-report',
+            icon: <BarChartOutlined className="text-emerald-600" />,
+            label: <span className="font-medium text-slate-700">Sales Report</span>,
+            onClick: () => setIsSalesReportOpen(true),
+        },
+        { type: 'divider' },
+        {
             key: 'my-profile',
             icon: <UserOutlined className="text-emerald-600" />,
             label: <span className="font-medium text-slate-700">My Profile</span>,
@@ -468,6 +478,13 @@ export default function CashierLayout({
             <CashierTransactionHistory
                 open={isHistoryOpen}
                 onClose={() => setIsHistoryOpen(false)}
+            />
+
+            {/* Sales Report (Products Sold) Modal */}
+            <CashierSalesReport
+                open={isSalesReportOpen}
+                onClose={() => setIsSalesReportOpen(false)}
+                cashierName={user?.name}
             />
 
             {/* ========================================================================= */}

@@ -644,6 +644,88 @@ class PosController extends Controller
     }
 
     /**
+     * Products sold by the logged-in cashier on a single day (JSON for the cashier Sales Report).
+     */
+    public function salesReport(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $day = ! empty($validated['date'])
+            ? Carbon::createFromFormat('Y-m-d', $validated['date'])
+            : Carbon::today();
+
+        $txTable = (new Transaction)->getTable();
+        $itemTable = (new TransactionItem)->getTable();
+
+        $txQuery = Transaction::query()
+            ->where('cashier_id', $request->user()->id)
+            ->where('status', 'completed')
+            ->whereBetween('created_at', [$day->copy()->startOfDay(), $day->copy()->endOfDay()]);
+
+        $txCount = (clone $txQuery)->count();
+        $txTotal = (float) (clone $txQuery)->sum('total_amount');
+
+        $rows = TransactionItem::query()
+            ->join($txTable, "{$txTable}.id", '=', "{$itemTable}.transaction_id")
+            ->where("{$txTable}.cashier_id", $request->user()->id)
+            ->where("{$txTable}.status", 'completed')
+            ->whereBetween("{$txTable}.created_at", [$day->copy()->startOfDay(), $day->copy()->endOfDay()])
+            ->groupBy("{$itemTable}.product_id", "{$itemTable}.unit_of_measure_id")
+            ->selectRaw("
+                {$itemTable}.product_id,
+                {$itemTable}.unit_of_measure_id,
+                SUM({$itemTable}.quantity) as quantity,
+                SUM({$itemTable}.quantity_in_base_units) as quantity_in_base_units,
+                COALESCE(SUM({$itemTable}.subtotal), 0) as gross,
+                COALESCE(SUM({$itemTable}.discount_amount), 0) as discount,
+                COALESCE(SUM({$itemTable}.total_amount), 0) as total,
+                COUNT(DISTINCT {$itemTable}.transaction_id) as tx_count
+            ")
+            ->orderByDesc('total')
+            ->get();
+
+        $products = Product::query()
+            ->whereIn('id', $rows->pluck('product_id')->unique())
+            ->get(['id', 'sku', 'brand_name', 'generic_name', 'dosage_strength', 'dosage_form'])
+            ->keyBy('id');
+
+        $units = UnitOfMeasure::query()
+            ->whereIn('id', $rows->pluck('unit_of_measure_id')->unique())
+            ->get(['id', 'name', 'short_code'])
+            ->keyBy('id');
+
+        $items = $rows->map(fn ($row) => [
+            'key' => $row->product_id.'-'.$row->unit_of_measure_id,
+            'product_id' => (int) $row->product_id,
+            'unit_of_measure_id' => (int) $row->unit_of_measure_id,
+            'product' => $products->get($row->product_id),
+            'unit_of_measure' => $units->get($row->unit_of_measure_id),
+            'quantity' => (float) $row->quantity,
+            'quantity_in_base_units' => (float) $row->quantity_in_base_units,
+            'gross' => round((float) $row->gross, 2),
+            'discount' => round((float) $row->discount, 2),
+            'total' => round((float) $row->total, 2),
+            'tx_count' => (int) $row->tx_count,
+        ])->values();
+
+        return response()->json([
+            'success' => true,
+            'date' => $day->toDateString(),
+            'summary' => [
+                'transactions' => $txCount,
+                'items_qty' => (float) $items->sum('quantity'),
+                'gross' => round((float) $items->sum('gross'), 2),
+                'discount' => round((float) $items->sum('discount'), 2),
+                'net' => round((float) $items->sum('total'), 2),
+                'transactions_total' => round($txTotal, 2),
+            ],
+            'products' => $items,
+        ]);
+    }
+
+    /**
      * Park/Hold current cart.
      */
     public function holdCart(Request $request): JsonResponse|RedirectResponse

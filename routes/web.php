@@ -131,6 +131,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/pos', [PosController::class, 'index'])->name('pos');
         Route::get('/pos/products', [PosController::class, 'searchProducts'])->name('pos.products');
         Route::get('/pos/transactions', [PosController::class, 'transactionHistory'])->name('pos.transactions');
+        Route::get('/pos/sales-report', [PosController::class, 'salesReport'])->name('pos.sales-report');
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->name('pos.checkout');
         Route::post('/pos/hold-cart', [PosController::class, 'holdCart'])->name('pos.hold-cart');
         Route::post('/pos/held-cart/{heldCart}/recall', [PosController::class, 'recallHeldCart'])->name('pos.recall-held-cart');
