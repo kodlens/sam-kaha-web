@@ -615,7 +615,12 @@ class PosController extends Controller
 
         $summary = (clone $baseQuery)
             ->where('status', 'completed')
-            ->selectRaw('COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total')
+            ->selectRaw("
+                COUNT(*) as count,
+                COALESCE(SUM(total_amount), 0) as total,
+                COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_amount ELSE 0 END), 0) as cash,
+                COALESCE(SUM(CASE WHEN payment_method <> 'cash' THEN total_amount ELSE 0 END), 0) as cashless
+            ")
             ->first();
 
         $transactions = (clone $baseQuery)
@@ -635,6 +640,8 @@ class PosController extends Controller
             'summary' => [
                 'count' => (int) ($summary->count ?? 0),
                 'total' => round((float) ($summary->total ?? 0), 2),
+                'cash' => round((float) ($summary->cash ?? 0), 2),
+                'cashless' => round((float) ($summary->cashless ?? 0), 2),
             ],
             'transactions' => $transactions->items(),
             'current_page' => $transactions->currentPage(),
@@ -666,6 +673,8 @@ class PosController extends Controller
 
         $txCount = (clone $txQuery)->count();
         $txTotal = (float) (clone $txQuery)->sum('total_amount');
+        $cashTotal = (float) (clone $txQuery)->where('payment_method', 'cash')->sum('total_amount');
+        $cashlessTotal = (float) (clone $txQuery)->where('payment_method', '!=', 'cash')->sum('total_amount');
 
         $rows = TransactionItem::query()
             ->join($txTable, "{$txTable}.id", '=', "{$itemTable}.transaction_id")
@@ -720,6 +729,8 @@ class PosController extends Controller
                 'discount' => round((float) $items->sum('discount'), 2),
                 'net' => round((float) $items->sum('total'), 2),
                 'transactions_total' => round($txTotal, 2),
+                'cash_total' => round($cashTotal, 2),
+                'cashless_total' => round($cashlessTotal, 2),
             ],
             'products' => $items,
         ]);

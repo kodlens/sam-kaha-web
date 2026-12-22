@@ -196,3 +196,37 @@ test('checkout rejects per-product discount exceeding 100 percent or line subtot
 
     expect(Transaction::count())->toBe(0);
 });
+
+test('gcash checkout works without a reference and stays out of drawer cash', function () {
+    $this->actingAs($this->cashier)->postJson('/cashier/pos/checkout', [
+        'items' => [[
+            'product_id' => $this->product->id,
+            'unit_of_measure_id' => $this->box->id,
+            'quantity' => 1,
+        ]],
+        'payment_method' => 'gcash',
+        'paid_amount' => 90,
+    ])->assertOk();
+
+    $transaction = Transaction::latest('id')->first();
+    expect($transaction->payment_method)->toBe('gcash')
+        ->and($transaction->payment_reference)->toBeNull();
+
+    $shift = CashierShift::where('cashier_id', $this->cashier->id)->first();
+    expect((float) $shift->non_cash_sales_total)->toBe(90.00)
+        ->and((float) $shift->cash_sales_total)->toBe(0.00)
+        ->and((float) $shift->expected_cash)->toBe(1000.00)
+        ->and($shift->current_drawer_cash)->toBe(1000.00);
+
+    // Still counted in the day's sales, split out as cashless
+    $this->actingAs($this->cashier)->getJson('/cashier/pos/transactions')
+        ->assertOk()
+        ->assertJsonPath('summary.count', 1)
+        ->assertJsonPath('summary.cash', 0.0)
+        ->assertJsonPath('summary.cashless', 90.0);
+
+    $this->actingAs($this->cashier)->getJson('/cashier/pos/sales-report')
+        ->assertOk()
+        ->assertJsonPath('summary.cash_total', 0.0)
+        ->assertJsonPath('summary.cashless_total', 90.0);
+});

@@ -200,6 +200,10 @@ export default function ShiftAuditIndex({
                         <span className="text-slate-500">Cash Sales:</span>
                         <span className="font-semibold text-emerald-600">₱{Number(record.cash_sales_total || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
                     </div>
+                    <div className="flex justify-between">
+                        <span className="text-slate-500">Cashless Sales:</span>
+                        <span className="font-semibold text-sky-600">₱{Number(record.non_cash_sales_total || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</span>
+                    </div>
                     {Number(record.cash_drops_total || 0) > 0 && (
                         <div className="flex justify-between text-amber-600">
                             <span>Vault Drops:</span>

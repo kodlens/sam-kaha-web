@@ -13,7 +13,7 @@ interface CashierTransactionHistoryProps {
 interface HistoryResponse {
     success: boolean;
     date: string;
-    summary: { count: number; total: number };
+    summary: { count: number; total: number; cash?: number; cashless?: number };
     transactions: Transaction[];
     current_page: number;
     last_page: number;
@@ -189,6 +189,16 @@ export default function CashierTransactionHistory({
                         <p className="m-0 font-mono font-extrabold text-emerald-800 text-base">
                             {peso(data?.summary.total)}
                         </p>
+                    </div>
+                    <div className="col-span-2 grid grid-cols-2 gap-2 text-[11px]">
+                        <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+                            <span className="font-semibold text-slate-500 uppercase">Cash (in drawer)</span>
+                            <span className="font-mono font-bold text-slate-800">{peso(data?.summary.cash)}</span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5">
+                            <span className="font-semibold text-sky-700 uppercase">Cashless</span>
+                            <span className="font-mono font-bold text-sky-800">{peso(data?.summary.cashless)}</span>
+                        </div>
                     </div>
                 </div>
 

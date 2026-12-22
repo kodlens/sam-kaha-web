@@ -34,6 +34,8 @@ interface SalesReportResponse {
         discount: number;
         net: number;
         transactions_total: number;
+        cash_total: number;
+        cashless_total: number;
     };
     products: SoldProductRow[];
     error?: string;
@@ -295,6 +297,9 @@ export default function CashierSalesReport({ open, onClose, cashierName }: Cashi
                         <p className="m-0 text-[11px] font-semibold text-emerald-700 uppercase">Net Sales</p>
                         <p className="m-0 font-mono font-extrabold text-emerald-800 text-base">
                             {peso(data?.summary.transactions_total)}
+                        </p>
+                        <p className="m-0 mt-0.5 text-[10px] text-emerald-700 font-mono">
+                            Cash {peso(data?.summary.cash_total)} · Cashless {peso(data?.summary.cashless_total)}
                         </p>
                     </div>
                 </div>

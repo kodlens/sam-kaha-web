@@ -2181,10 +2181,19 @@ export default function PosTerminal({
                     ) : (
                         <Form.Item
                             name="payment_reference"
-                            label={<span className="font-semibold text-slate-700">{paymentMethod.toUpperCase()} Reference / Approval Code</span>}
-                            rules={[{ required: true, message: 'Please input reference or transaction code' }]}
+                            label={
+                                <span className="font-semibold text-slate-700">
+                                    {paymentMethod.toUpperCase()} Reference / Approval Code{' '}
+                                    <span className="font-normal text-slate-400">(optional)</span>
+                                </span>
+                            }
                         >
-                            <Input placeholder="e.g. GCash Ref # 123456789" />
+                            <Input
+                                allowClear
+                                placeholder={`e.g. ${
+                                    paymentMethod === 'gcash' ? 'GCash' : paymentMethod === 'maya' ? 'Maya' : 'Card'
+                                } Ref # 123456789`}
+                            />
                         </Form.Item>
                     )}
 
