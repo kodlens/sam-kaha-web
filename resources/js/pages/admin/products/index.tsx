@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AdminLayout from '@/layouts/admin-layout';
 import {
@@ -38,7 +38,6 @@ import type { Category, Location, Product, ProductType, UnitOfMeasure } from '@/
 import { AdjustBatchModal, ReceiveBatchModal, StockInOutModal } from '@/components/product-stock-modals';
 
 interface ProductsPageProps {
-    products: Product[];
     categories: string[];
     managedCategories?: Category[];
     locations?: Pick<Location, 'id' | 'name' | 'is_active'>[];
@@ -53,8 +52,30 @@ interface ProductsPageProps {
     };
 }
 
+type TypeCounts = { all: number; medicine: number; grocery: number; medical_supply: number };
+
+interface ProductListResponse {
+    data: Product[];
+    current_page: number;
+    per_page: number;
+    total: number;
+    last_page: number;
+    type_counts: TypeCounts;
+    message?: string;
+}
+
+type ListFilters = {
+    search: string;
+    product_type: string;
+    classification: string;
+    category: string;
+    vat_status: string;
+    status: string;
+};
+
+const DEFAULT_PAGE_SIZE = 20;
+
 export default function ProductsIndex({
-    products,
     categories,
     managedCategories = [],
     locations = [],
@@ -161,25 +182,103 @@ export default function ProductsIndex({
         : 'Base Unit (pcs)';
     const baseUnitShortCode = selectedBaseUom?.short_code || 'pcs';
 
+    // ---------------------------------------------------------------------
+    // Async, server-paginated product list
+    // ---------------------------------------------------------------------
+    const [rows, setRows] = useState<Product[]>([]);
+    const [loading, setLoading] = useState(false);
+    const [pagination, setPagination] = useState({ current: 1, pageSize: DEFAULT_PAGE_SIZE, total: 0 });
+    const [typeCounts, setTypeCounts] = useState<TypeCounts>({ all: 0, medicine: 0, grocery: 0, medical_supply: 0 });
+    const abortRef = useRef<AbortController | null>(null);
+    // Last filters/page used, so refreshes after edits reload the same view.
+    const lastQueryRef = useRef<{ filters: ListFilters; page: number; pageSize: number } | null>(null);
+
+    const currentFilters = (overrides: Partial<ListFilters> = {}): ListFilters => ({
+        search,
+        product_type: typeFilter !== 'all' ? typeFilter : '',
+        classification: classificationFilter,
+        category: categoryFilter,
+        vat_status: vatFilter,
+        status: statusFilter,
+        ...overrides,
+    });
+
+    const fetchProducts = useCallback(async (listFilters: ListFilters, page = 1, pageSize = DEFAULT_PAGE_SIZE) => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        lastQueryRef.current = { filters: listFilters, page, pageSize };
+
+        const params = new URLSearchParams();
+        Object.entries(listFilters).forEach(([key, value]) => {
+            if (value) params.set(key, value);
+        });
+
+        // Keep the address bar in sync so a page refresh restores the same filters.
+        const pageQuery = params.toString();
+        window.history.replaceState(window.history.state, '', `/admin/products${pageQuery ? `?${pageQuery}` : ''}`);
+
+        params.set('page', String(page));
+        params.set('per_page', String(pageSize));
+
+        setLoading(true);
+        try {
+            const response = await fetch(`/admin/products/list?${params.toString()}`, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                signal: controller.signal,
+            });
+            const json: ProductListResponse = await response.json();
+            if (!response.ok) {
+                throw new Error(json.message || 'Failed to load products.');
+            }
+
+            // A filter that shrinks the list can leave us past the last page.
+            if (json.data.length === 0 && json.total > 0 && page > json.last_page) {
+                void fetchProducts(listFilters, json.last_page, pageSize);
+                return;
+            }
+
+            setRows(json.data);
+            setTypeCounts(json.type_counts);
+            setPagination({ current: json.current_page, pageSize: json.per_page, total: json.total });
+        } catch (err: unknown) {
+            if (err instanceof DOMException && err.name === 'AbortError') return;
+            message.error(err instanceof Error ? err.message : 'Failed to load products.');
+        } finally {
+            if (abortRef.current === controller) setLoading(false);
+        }
+    }, []);
+
+    /** Reload the current page with the same filters (after create/edit/delete/stock changes). */
+    const refreshProducts = useCallback(() => {
+        const last = lastQueryRef.current;
+        if (last) void fetchProducts(last.filters, last.page, last.pageSize);
+    }, [fetchProducts]);
+
+    // Initial load (filters come from the URL via the server).
+    useEffect(() => {
+        void fetchProducts(currentFilters(), 1, DEFAULT_PAGE_SIZE);
+        return () => abortRef.current?.abort();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const handleSearch = (newType?: string) => {
         const activeType = newType !== undefined ? newType : typeFilter;
-        router.get(
-            '/admin/products',
-            {
-                search: search || undefined,
-                product_type: activeType !== 'all' ? activeType : undefined,
-                classification: classificationFilter || undefined,
-                category: categoryFilter || undefined,
-                vat_status: vatFilter || undefined,
-                status: statusFilter || undefined,
-            },
-            { preserveState: true, replace: true }
+        void fetchProducts(
+            currentFilters({ product_type: activeType !== 'all' ? activeType : '' }),
+            1,
+            pagination.pageSize
         );
     };
 
     // Live search: run the query shortly after the user stops typing.
+    const isFirstSearchRender = useRef(true);
     useEffect(() => {
-        if (search === (filters.search || '')) return;
+        if (isFirstSearchRender.current) {
+            isFirstSearchRender.current = false;
+            return;
+        }
         const timer = setTimeout(() => handleSearch(), 400);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -198,7 +297,11 @@ export default function ProductsIndex({
         setCategoryFilter('');
         setVatFilter('');
         setStatusFilter('');
-        router.get('/admin/products', {}, { preserveState: true, replace: true });
+        void fetchProducts(
+            { search: '', product_type: '', classification: '', category: '', vat_status: '', status: '' },
+            1,
+            pagination.pageSize
+        );
     };
 
     const openCreateModal = (presetType: ProductType = 'medicine') => {
@@ -319,6 +422,7 @@ export default function ProductsIndex({
                 onSuccess: () => {
                     message.success(`Item '${data.brand_name}' updated.`);
                     setIsModalOpen(false);
+                    refreshProducts();
                 },
             });
         } else {
@@ -326,6 +430,7 @@ export default function ProductsIndex({
                 onSuccess: () => {
                     message.success(`Item '${data.brand_name}' created.`);
                     setIsModalOpen(false);
+                    refreshProducts();
                 },
             });
         }
@@ -339,6 +444,7 @@ export default function ProductsIndex({
                 preserveScroll: true,
                 onSuccess: () => {
                     message.success(`Status for '${product.brand_name}' updated.`);
+                    refreshProducts();
                 },
             }
         );
@@ -349,6 +455,7 @@ export default function ProductsIndex({
             preserveScroll: true,
             onSuccess: () => {
                 message.success(`Item '${product.brand_name}' deleted.`);
+                refreshProducts();
             },
         });
     };
@@ -399,10 +506,6 @@ export default function ProductsIndex({
         setData('units', updated);
     };
 
-    // Item count helpers
-    const totalMeds = products.filter((p) => p.product_type === 'medicine').length;
-    const totalGroceries = products.filter((p) => p.product_type === 'grocery').length;
-    const totalSupplies = products.filter((p) => p.product_type === 'medical_supply').length;
 
     const columns: ColumnsType<Product> = [
         {
@@ -763,10 +866,10 @@ export default function ProductsIndex({
                         block
                         className="min-w-160"
                         options={[
-                            { label: `All Items (${products.length})`, value: 'all' },
-                            { label: `💊 Medicines (${totalMeds})`, value: 'medicine' },
-                            { label: `🛒 Groceries & Toiletries (${totalGroceries})`, value: 'grocery' },
-                            { label: `🩹 Medical Supplies (${totalSupplies})`, value: 'medical_supply' },
+                            { label: `All Items (${typeCounts.all})`, value: 'all' },
+                            { label: `💊 Medicines (${typeCounts.medicine})`, value: 'medicine' },
+                            { label: `🛒 Groceries & Toiletries (${typeCounts.grocery})`, value: 'grocery' },
+                            { label: `🩹 Medical Supplies (${typeCounts.medical_supply})`, value: 'medical_supply' },
                         ]}
                     />
                 </div>
@@ -837,15 +940,27 @@ export default function ProductsIndex({
                 <Card className="rounded-2xl border-slate-200 shadow-xs overflow-hidden" styles={{ body: { padding: 0 } }}>
                     <Table
                         columns={columns}
-                        dataSource={products}
+                        dataSource={rows}
                         rowKey="id"
+                        loading={loading}
                         // Horizontal scroll on small screens; columns keep their natural width.
                         // scroll={{ x: 'max-content' }}
                         pagination={{
-                            pageSize: 10,
+                            current: pagination.current,
+                            pageSize: pagination.pageSize,
+                            total: pagination.total,
                             showTotal: (total) => `Total ${total} items`,
-                            showSizeChanger: false,
+                            showSizeChanger: true,
+                            pageSizeOptions: [10, 20, 50, 100],
                             responsive: true,
+                            onChange: (page, pageSize) => {
+                                const last = lastQueryRef.current;
+                                void fetchProducts(
+                                    last?.filters ?? currentFilters(),
+                                    pageSize !== pagination.pageSize ? 1 : page,
+                                    pageSize
+                                );
+                            },
                         }}
                     />
                 </Card>
@@ -1513,12 +1628,27 @@ export default function ProductsIndex({
             </Modal>
 
             {/* QUICK STOCK ACTIONS */}
-            <ReceiveBatchModal product={receiveBatchProduct} onClose={() => setReceiveBatchProduct(null)} />
-            <AdjustBatchModal product={adjustBatchProduct} onClose={() => setAdjustBatchProduct(null)} />
+            <ReceiveBatchModal
+                product={receiveBatchProduct}
+                onClose={() => {
+                    setReceiveBatchProduct(null);
+                    refreshProducts();
+                }}
+            />
+            <AdjustBatchModal
+                product={adjustBatchProduct}
+                onClose={() => {
+                    setAdjustBatchProduct(null);
+                    refreshProducts();
+                }}
+            />
             <StockInOutModal
                 product={stockModal?.product ?? null}
                 initialMode={stockModal?.mode}
-                onClose={() => setStockModal(null)}
+                onClose={() => {
+                    setStockModal(null);
+                    refreshProducts();
+                }}
             />
         </AdminLayout>
     );

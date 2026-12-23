@@ -10,6 +10,8 @@ use App\Models\ProductBatch;
 use App\Models\ProductUnit;
 use App\Models\StockMovement;
 use App\Models\UnitOfMeasure;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -25,23 +27,115 @@ class ProductController extends Controller
      */
     public function index(Request $request): Response
     {
-        $search = $request->input('search');
-        $productType = $request->input('product_type');
-        $classification = $request->input('classification');
-        $category = $request->input('category');
-        $vatStatus = $request->input('vat_status');
-        $status = $request->input('status');
+        // Products themselves are loaded asynchronously from list(); only light lookups here.
+        $managedCategories = Category::orderBy('sort_order', 'asc')
+            ->orderBy('name', 'asc')
+            ->get();
+
+        $categories = $managedCategories->pluck('name')
+            ->merge(
+                Product::select('category')
+                    ->whereNotNull('category')
+                    ->where('category', '!=', '')
+                    ->distinct()
+                    ->pluck('category')
+            )
+            ->unique()
+            ->values();
+
+        $unitsOfMeasure = UnitOfMeasure::active()->orderBy('name', 'asc')->get();
+
+        return Inertia::render('admin/products/index', [
+            'categories' => $categories,
+            'managedCategories' => $managedCategories,
+            'locations' => Location::orderBy('sort_order')->orderBy('name')->get(['id', 'name', 'is_active']),
+            'unitsOfMeasure' => $unitsOfMeasure,
+            'filters' => [
+                'search' => (string) $request->input('search', ''),
+                'product_type' => (string) $request->input('product_type', ''),
+                'classification' => (string) $request->input('classification', ''),
+                'category' => (string) $request->input('category', ''),
+                'vat_status' => (string) $request->input('vat_status', ''),
+                'status' => (string) $request->input('status', ''),
+            ],
+        ]);
+    }
+
+    /**
+     * One page of the product masterlist (JSON), plus per-department counts for the tabs.
+     */
+    public function list(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:150'],
+            'product_type' => ['nullable', 'in:medicine,grocery,medical_supply'],
+            'classification' => ['nullable', 'string', 'max:50'],
+            'category' => ['nullable', 'string', 'max:150'],
+            'vat_status' => ['nullable', 'string', 'max:20'],
+            'status' => ['nullable', 'string', 'max:20'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:10', 'max:100'],
+        ]);
 
         $today = now()->toDateString();
 
-        $query = Product::with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure', 'productCategory', 'location:id,name'])
+        $products = $this->filteredProductQuery($validated)
+            ->with(['units.unitOfMeasure', 'baseUnit.unitOfMeasure', 'productCategory', 'location:id,name'])
             ->withSum([
                 'batches as fefo_stock' => function ($q) use ($today) {
                     $q->whereIn('status', ['active', 'near_expiry'])
                         ->where('quantity_remaining', '>', 0)
                         ->where('expiry_date', '>', $today);
                 },
-            ], 'quantity_remaining');
+            ], 'quantity_remaining')
+            ->orderBy('brand_name', 'asc')
+            ->orderBy('id', 'asc')
+            ->paginate((int) ($validated['per_page'] ?? 20));
+
+        $products->getCollection()->transform(function ($product) {
+            $product->total_stock = $product->track_batch_expiry
+                ? (int) ($product->fefo_stock ?? 0)
+                : max(0, (int) $product->stock_quantity);
+
+            return $product;
+        });
+
+        // Tab counts: every filter except the department tab itself.
+        $byType = $this->filteredProductQuery($validated, applyType: false)
+            ->selectRaw('product_type, COUNT(*) as aggregate')
+            ->groupBy('product_type')
+            ->pluck('aggregate', 'product_type');
+
+        return response()->json([
+            'data' => $products->items(),
+            'current_page' => $products->currentPage(),
+            'per_page' => $products->perPage(),
+            'total' => $products->total(),
+            'last_page' => $products->lastPage(),
+            'type_counts' => [
+                'all' => (int) $byType->sum(),
+                'medicine' => (int) ($byType['medicine'] ?? 0),
+                'grocery' => (int) ($byType['grocery'] ?? 0),
+                'medical_supply' => (int) ($byType['medical_supply'] ?? 0),
+            ],
+        ]);
+    }
+
+    /**
+     * Product query with the masterlist filters applied.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function filteredProductQuery(array $filters, bool $applyType = true): Builder
+    {
+        $search = $filters['search'] ?? null;
+        $productType = $applyType ? ($filters['product_type'] ?? null) : null;
+        $classification = $filters['classification'] ?? null;
+        $category = $filters['category'] ?? null;
+        $vatStatus = $filters['vat_status'] ?? null;
+        $status = $filters['status'] ?? null;
+
+        $query = Product::query();
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -76,46 +170,7 @@ class ProductController extends Controller
             $query->where('is_active', $status === 'active' || $status === '1' || $status === true);
         }
 
-        $products = $query->orderBy('brand_name', 'asc')->get()->map(function ($product) {
-            $product->total_stock = $product->track_batch_expiry
-                ? (int) ($product->fefo_stock ?? 0)
-                : max(0, (int) $product->stock_quantity);
-
-            return $product;
-        });
-
-        $managedCategories = Category::orderBy('sort_order', 'asc')
-            ->orderBy('name', 'asc')
-            ->get();
-
-        $categories = $managedCategories->pluck('name')
-            ->merge(
-                Product::select('category')
-                    ->whereNotNull('category')
-                    ->where('category', '!=', '')
-                    ->distinct()
-                    ->pluck('category')
-            )
-            ->unique()
-            ->values();
-
-        $unitsOfMeasure = UnitOfMeasure::active()->orderBy('name', 'asc')->get();
-
-        return Inertia::render('admin/products/index', [
-            'products' => $products,
-            'categories' => $categories,
-            'managedCategories' => $managedCategories,
-            'locations' => Location::orderBy('sort_order')->orderBy('name')->get(['id', 'name', 'is_active']),
-            'unitsOfMeasure' => $unitsOfMeasure,
-            'filters' => [
-                'search' => $search ?? '',
-                'product_type' => $productType ?? '',
-                'classification' => $classification ?? '',
-                'category' => $category ?? '',
-                'vat_status' => $vatStatus ?? '',
-                'status' => $status ?? '',
-            ],
-        ]);
+        return $query;
     }
 
     /**

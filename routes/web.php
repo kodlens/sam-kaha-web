@@ -77,6 +77,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         // Module 3: Product Masterlist
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
+        Route::get('/products/list', [ProductController::class, 'list'])->name('products.list');
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
         Route::post('/products/{product}/stock-update', [ProductController::class, 'quickUpdateStock'])->name('products.stock-update');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
