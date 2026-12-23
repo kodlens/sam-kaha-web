@@ -196,6 +196,7 @@ class ReportController extends Controller
         $statutoryDiscountTotal = 0.0;
         $promoDiscountTotal = 0.0;
         $netSales = 0.0;
+        $salesReturnsTotal = 0.0;
         $totalCogs = 0.0;
         $totalItemsDispensed = 0;
 
@@ -251,6 +252,11 @@ class ReportController extends Controller
             $txDiscount = (float) $tx->discount_amount;
             $txNet = (float) $tx->total_amount;
             $txNetExVat = $txNet - $txVat;
+            // Exchange sales: part of the total was paid with return credit, which was already
+            // counted as revenue on the original sale. Only the collected amount is net sales.
+            $txReturnCredit = (float) ($tx->return_credit_amount ?? 0);
+            $txCollected = $txNet - $txReturnCredit;
+            $salesReturnsTotal += $txReturnCredit;
 
             $grossSales += $txGross;
             $vatableSales += $txVatable;
@@ -258,7 +264,7 @@ class ReportController extends Controller
             $vatAmount += $txVat;
             $vatReliefAmount += $txVatRelief;
             $discountAmount += $txDiscount;
-            $netSales += $txNet;
+            $netSales += $txCollected;
 
             $txItemDiscount = (float) $tx->items->sum(fn ($it) => (float) ($it->discount_amount ?? 0));
             if ($tx->discountType && $tx->discountType->is_statutory) {
@@ -282,7 +288,7 @@ class ReportController extends Controller
             $paymentMap[$pmKey]['tx_count'] += 1;
             $paymentMap[$pmKey]['gross_sales'] += $txGross;
             $paymentMap[$pmKey]['deductions'] += ($txVatRelief + $txDiscount);
-            $paymentMap[$pmKey]['net_sales'] += $txNet;
+            $paymentMap[$pmKey]['net_sales'] += $txCollected;
 
             $dayKey = $tx->created_at ? $tx->created_at->format('Y-m-d') : $dateFrom->format('Y-m-d');
             if (! isset($dailyMap[$dayKey])) {
@@ -309,7 +315,7 @@ class ReportController extends Controller
             $dailyMap[$dayKey]['vat_amount'] += $txVat;
             $dailyMap[$dayKey]['vat_relief_amount'] += $txVatRelief;
             $dailyMap[$dayKey]['discount_amount'] += $txDiscount;
-            $dailyMap[$dayKey]['net_sales'] += $txNet;
+            $dailyMap[$dayKey]['net_sales'] += $txCollected;
 
             $netRatio = $txGross > 0 ? ($txNet / $txGross) : 1.0;
             $netExVatRatio = $txGross > 0 ? ($txNetExVat / $txGross) : 1.0;
@@ -460,6 +466,7 @@ class ReportController extends Controller
                 'cancelled_count' => $nonCompletedTransactions->count(),
                 'cancelled_amount' => round((float) $nonCompletedTransactions->sum('total_amount'), 2),
                 'items_dispensed' => $totalItemsDispensed,
+                'sales_returns' => round($salesReturnsTotal, 2),
                 'average_basket' => $txCount > 0 ? round($netSales / $txCount, 2) : 0.0,
                 'first_invoice' => $completedTransactions->first()?->invoice_number,
                 'last_invoice' => $completedTransactions->last()?->invoice_number,

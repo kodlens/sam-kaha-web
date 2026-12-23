@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Drawer, Empty, Input, Modal, Pagination, Spin, Tag, message } from 'antd';
-import { DownOutlined, HistoryOutlined, ReloadOutlined, SearchOutlined, UpOutlined } from '@ant-design/icons';
+import { DownOutlined, HistoryOutlined, ReloadOutlined, SearchOutlined, SwapOutlined, UpOutlined } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
+import PosReturnModal, { hasReturnableItems, returnableQty } from '@/components/pos-return-modal';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
-import type { Transaction } from '@/types/pharmacy';
+import type { ExchangeDraft, Transaction } from '@/types/pharmacy';
+
+/** Window event the POS page listens to, carrying an ExchangeDraft in `detail`. */
+export const START_EXCHANGE_EVENT = 'pos:start-exchange';
 
 interface CashierTransactionHistoryProps {
     open: boolean;
@@ -51,6 +55,14 @@ export default function CashierTransactionHistory({
     const [loading, setLoading] = useState<boolean>(false);
     const [data, setData] = useState<HistoryResponse | null>(null);
     const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+    const [returnTx, setReturnTx] = useState<Transaction | null>(null);
+
+    const handleStartExchange = (draft: ExchangeDraft) => {
+        window.dispatchEvent(new CustomEvent<ExchangeDraft>(START_EXCHANGE_EVENT, { detail: draft }));
+        setReturnTx(null);
+        handleClose();
+        message.success(`Exchange started for ${draft.invoice_number}. Scan the new items.`);
+    };
     const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
 
     const toggleExpanded = (id: number) => {
@@ -217,6 +229,12 @@ export default function CashierTransactionHistory({
                                     0,
                                 );
                                 const hasDiscount = Number(tx.discount_amount || 0) > 0;
+                                const returnedUnits = (tx.items || []).reduce(
+                                    (sum, it) => sum + Number(it.returned_quantity || 0),
+                                    0,
+                                );
+                                const canReturn = hasReturnableItems(tx);
+                                const isExchange = Number(tx.return_credit_amount || 0) > 0;
                                 const isExpanded = expandedIds.has(tx.id);
                                 return (
                                     <div
@@ -266,11 +284,33 @@ export default function CashierTransactionHistory({
                                                     {tx.status}
                                                 </Tag>
                                             )}
+                                            {returnedUnits > 0 && (
+                                                <Tag color={canReturn ? 'orange' : 'red'} className="m-0 text-[10px] font-bold px-1 py-0 leading-4">
+                                                    {canReturn ? 'Partially returned' : 'Returned'}
+                                                </Tag>
+                                            )}
+                                            {isExchange && (
+                                                <Tag color="blue" className="m-0 text-[10px] font-bold px-1 py-0 leading-4">
+                                                    Exchange −{peso(tx.return_credit_amount)}
+                                                </Tag>
+                                            )}
                                             {tx.customer_name && (
                                                 <span className="truncate max-w-35">· {tx.customer_name}</span>
                                             )}
                                         </div>
                                     </button>
+                                    {canReturn && (
+                                        <div className="px-3 pb-1.5">
+                                            <Button
+                                                size="small"
+                                                block
+                                                icon={<SwapOutlined />}
+                                                onClick={() => setReturnTx(tx)}
+                                            >
+                                                Return / Exchange
+                                            </Button>
+                                        </div>
+                                    )}
                                     <button
                                         type="button"
                                         onClick={(e) => {
@@ -306,6 +346,11 @@ export default function CashierTransactionHistory({
                                                                         <span className="text-amber-600"> (−{peso(it.discount_amount)})</span>
                                                                     )}
                                                                 </p>
+                                                                {Number(it.returned_quantity || 0) > 0 && (
+                                                                    <p className="m-0 text-[10px] font-semibold text-orange-600">
+                                                                        Returned {Number(it.returned_quantity)} · {returnableQty(it)} left returnable
+                                                                    </p>
+                                                                )}
                                                             </div>
                                                             <span className="font-mono text-xs font-bold text-slate-800 shrink-0">
                                                                 {peso(it.total_amount)}
@@ -336,6 +381,13 @@ export default function CashierTransactionHistory({
                     </div>
                 )}
             </Drawer>
+
+            <PosReturnModal
+                open={Boolean(returnTx)}
+                transaction={returnTx}
+                onCancel={() => setReturnTx(null)}
+                onConfirm={handleStartExchange}
+            />
 
             {/* Receipt view / reprint */}
             <Modal

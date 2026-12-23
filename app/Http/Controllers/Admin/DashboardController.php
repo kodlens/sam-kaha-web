@@ -17,7 +17,8 @@ class DashboardController extends Controller
     {
         $todaySales = (float) Transaction::whereDate('created_at', now()->toDateString())
             ->where('status', 'completed')
-            ->sum('total_amount');
+            // Money collected: exchange credit from returns is not new revenue.
+            ->sum(\Illuminate\Support\Facades\DB::raw('total_amount - return_credit_amount'));
 
         return Inertia::render('admin/dashboard', [
             'metrics' => [

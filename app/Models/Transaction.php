@@ -27,6 +27,7 @@ class Transaction extends Model
         'customer_id_number',
         'customer_booklet_number',
         'total_amount',
+        'return_credit_amount',
         'paid_amount',
         'change_amount',
         'payment_method',
@@ -43,6 +44,7 @@ class Transaction extends Model
         'vat_relief_amount' => 'decimal:2',
         'discount_amount' => 'decimal:2',
         'total_amount' => 'decimal:2',
+        'return_credit_amount' => 'decimal:2',
         'paid_amount' => 'decimal:2',
         'change_amount' => 'decimal:2',
     ];
@@ -70,5 +72,17 @@ class Transaction extends Model
     public function prescription(): HasOne
     {
         return $this->hasOne(Prescription::class, 'transaction_id');
+    }
+
+    /** Returns made against this sale. */
+    public function returns(): HasMany
+    {
+        return $this->hasMany(SalesReturn::class, 'original_transaction_id');
+    }
+
+    /** The return whose credit was applied to this (exchange) sale. */
+    public function exchangeReturn(): HasOne
+    {
+        return $this->hasOne(SalesReturn::class, 'exchange_transaction_id');
     }
 }

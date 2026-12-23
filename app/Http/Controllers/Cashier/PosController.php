@@ -18,6 +18,7 @@ use App\Models\TransactionItem;
 use App\Models\UnitOfMeasure;
 use App\Services\FefoInventoryService;
 use App\Services\PhilippineDiscountService;
+use App\Services\SalesReturnService;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -31,7 +32,8 @@ class PosController extends Controller
 {
     public function __construct(
         protected FefoInventoryService $fefoService,
-        protected PhilippineDiscountService $discountService
+        protected PhilippineDiscountService $discountService,
+        protected SalesReturnService $returnService
     ) {}
 
     /**
@@ -254,6 +256,14 @@ class PosController extends Controller
             'patient_age' => ['nullable', 'integer', 'min:0', 'max:150'],
             'patient_address' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:500'],
+            // Optional exchange: items returned from a past sale, credited toward this sale.
+            'return' => ['nullable', 'array'],
+            'return.transaction_id' => ['required_with:return', 'integer', 'exists:transactions,id'],
+            'return.reason' => ['nullable', 'string', 'max:255'],
+            'return.items' => ['required_with:return', 'array', 'min:1'],
+            'return.items.*.transaction_item_id' => ['required', 'integer', 'exists:transaction_items,id'],
+            'return.items.*.quantity' => ['required', 'integer', 'min:1'],
+            'return.items.*.disposition' => ['required', 'in:restock,waste'],
         ]);
 
         DB::beginTransaction();
@@ -411,11 +421,28 @@ class PosController extends Controller
             $totalAmount = (float) $discountResult['net_payable'];
             $paidAmount = (float) $validated['paid_amount'];
 
-            if ($paidAmount < $totalAmount && $validated['payment_method'] === 'cash') {
-                throw new Exception('Paid amount ₱' . number_format($paidAmount, 2) . ' is less than total amount due ₱' . number_format($totalAmount, 2) . '.');
+            // Exchange: price the returned items server-side and apply them as credit.
+            $pricedReturn = null;
+            $returnCredit = 0.0;
+            if (! empty($validated['return'])) {
+                $pricedReturn = $this->returnService->validateAndPrice(
+                    (int) $validated['return']['transaction_id'],
+                    $validated['return']['items']
+                );
+                $returnCredit = $pricedReturn['total_credit'];
+
+                if (round($totalAmount, 2) < $returnCredit) {
+                    throw new Exception('New items (₱' . number_format($totalAmount, 2) . ') must be worth at least the return credit (₱' . number_format($returnCredit, 2) . ').');
+                }
             }
 
-            $changeAmount = max(0, round($paidAmount - $totalAmount, 2));
+            $amountDue = round($totalAmount - $returnCredit, 2);
+
+            if ($paidAmount < $amountDue && $validated['payment_method'] === 'cash') {
+                throw new Exception('Paid amount ₱' . number_format($paidAmount, 2) . ' is less than total amount due ₱' . number_format($amountDue, 2) . '.');
+            }
+
+            $changeAmount = max(0, round($paidAmount - $amountDue, 2));
 
             // Create Transaction record
             $transaction = Transaction::create([
@@ -433,6 +460,7 @@ class PosController extends Controller
                 'customer_id_number' => $validated['customer_id_number'] ?? null,
                 'customer_booklet_number' => $validated['customer_booklet_number'] ?? null,
                 'total_amount' => $totalAmount,
+                'return_credit_amount' => $returnCredit,
                 'paid_amount' => $paidAmount,
                 'change_amount' => $changeAmount,
                 'payment_method' => $validated['payment_method'],
@@ -548,18 +576,36 @@ class PosController extends Controller
                 ]);
             }
 
-            // Update Cashier Shift drawer sales totals
+            // Record the return (restocks resellable items) linked to this exchange sale.
+            if ($pricedReturn) {
+                $this->returnService->record(
+                    $pricedReturn,
+                    $transaction,
+                    $user,
+                    $shift,
+                    $validated['return']['reason'] ?? null
+                );
+            }
+
+            // Update Cashier Shift drawer sales totals. Only newly collected money counts;
+            // the return credit is not new cash.
             if ($validated['payment_method'] === 'cash') {
-                $shift->cash_sales_total = (float) $shift->cash_sales_total + $totalAmount;
+                $shift->cash_sales_total = (float) $shift->cash_sales_total + $amountDue;
             } else {
-                $shift->non_cash_sales_total = (float) $shift->non_cash_sales_total + $totalAmount;
+                $shift->non_cash_sales_total = (float) $shift->non_cash_sales_total + $amountDue;
             }
             $shift->recalculateTotals();
 
             DB::commit();
 
             // Load transaction details for thermal receipt payload
-            $transaction->load(['items.product', 'items.unitOfMeasure', 'prescription', 'cashier']);
+            $transaction->load([
+                'items.product',
+                'items.unitOfMeasure',
+                'prescription',
+                'cashier',
+                'exchangeReturn.originalTransaction:id,invoice_number',
+            ]);
 
             if ($request->wantsJson()) {
                 return response()->json([
@@ -617,9 +663,9 @@ class PosController extends Controller
             ->where('status', 'completed')
             ->selectRaw("
                 COUNT(*) as count,
-                COALESCE(SUM(total_amount), 0) as total,
-                COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_amount ELSE 0 END), 0) as cash,
-                COALESCE(SUM(CASE WHEN payment_method <> 'cash' THEN total_amount ELSE 0 END), 0) as cashless
+                COALESCE(SUM(total_amount - return_credit_amount), 0) as total,
+                COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_amount - return_credit_amount ELSE 0 END), 0) as cash,
+                COALESCE(SUM(CASE WHEN payment_method <> 'cash' THEN total_amount - return_credit_amount ELSE 0 END), 0) as cashless
             ")
             ->first();
 
@@ -628,7 +674,9 @@ class PosController extends Controller
                 'cashier:id,name',
                 'prescription',
                 'items.product:id,sku,brand_name,generic_name,dosage_strength,dosage_form,is_vatable',
+                'items' => fn ($q) => $q->withSum('returnItems as returned_quantity', 'quantity'),
                 'items.unitOfMeasure:id,name,short_code',
+                'exchangeReturn.originalTransaction:id,invoice_number',
             ])
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -672,9 +720,11 @@ class PosController extends Controller
             ->whereBetween('created_at', [$day->copy()->startOfDay(), $day->copy()->endOfDay()]);
 
         $txCount = (clone $txQuery)->count();
-        $txTotal = (float) (clone $txQuery)->sum('total_amount');
-        $cashTotal = (float) (clone $txQuery)->where('payment_method', 'cash')->sum('total_amount');
-        $cashlessTotal = (float) (clone $txQuery)->where('payment_method', '!=', 'cash')->sum('total_amount');
+        // Money actually collected: exchange credit from a return is not new revenue.
+        $collected = DB::raw('total_amount - return_credit_amount');
+        $txTotal = (float) (clone $txQuery)->sum($collected);
+        $cashTotal = (float) (clone $txQuery)->where('payment_method', 'cash')->sum($collected);
+        $cashlessTotal = (float) (clone $txQuery)->where('payment_method', '!=', 'cash')->sum($collected);
 
         $rows = TransactionItem::query()
             ->join($txTable, "{$txTable}.id", '=', "{$itemTable}.transaction_id")

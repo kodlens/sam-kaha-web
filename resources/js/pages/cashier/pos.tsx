@@ -33,7 +33,9 @@ import {
     TagOutlined,
     EditOutlined,
     EnvironmentOutlined,
+    SwapOutlined,
 } from '@ant-design/icons';
+import { START_EXCHANGE_EVENT } from '@/components/cashier-transaction-history';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
 import PosSaleSummaryModal from '@/components/pos-sale-summary-modal';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
@@ -46,6 +48,7 @@ import type {
     DiscountType,
     HeldCart,
     CartItem,
+    ExchangeDraft,
     Transaction,
 } from '@/types/pharmacy';
 
@@ -127,6 +130,21 @@ export default function PosTerminal({
     const [completedTransaction, setCompletedTransaction] = useState<Transaction | null>(null);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
     const [isSaleSummaryOpen, setIsSaleSummaryOpen] = useState(false);
+
+    // Exchange: a return started from Transaction History, credited on the next checkout.
+    const [exchangeDraft, setExchangeDraft] = useState<ExchangeDraft | null>(null);
+
+    useEffect(() => {
+        const onStartExchange = (e: Event) => {
+            const draft = (e as CustomEvent<ExchangeDraft>).detail;
+            if (draft) {
+                setExchangeDraft(draft);
+                window.setTimeout(() => searchInputRef.current?.focus(), 80);
+            }
+        };
+        window.addEventListener(START_EXCHANGE_EVENT, onStartExchange);
+        return () => window.removeEventListener(START_EXCHANGE_EVENT, onStartExchange);
+    }, []);
 
     const handleCloseSaleSummary = useCallback(() => {
         setIsSaleSummaryOpen(false);
@@ -757,9 +775,21 @@ export default function PosTerminal({
         return cart.some((item) => item.requires_prescription);
     }, [cart]);
 
+    // Exchange (return credit applied to this sale). The new items must cover the credit.
+    const exchangeCredit = exchangeDraft?.credit ?? 0;
+    const exchangeShortfall = exchangeDraft !== null && calculation.netTotal + 0.001 < exchangeCredit;
+    const amountDue = Math.max(0, Math.round((calculation.netTotal - exchangeCredit) * 100) / 100);
+    const checkoutBlocked =
+        exchangeShortfall || (paymentMethod === 'cash' && (tenderedCash === null || tenderedCash < amountDue));
+
+    const cancelExchange = () => {
+        setExchangeDraft(null);
+        message.info('Exchange cancelled.');
+    };
+
     // Quick tender bills
     const quickTenderOptions = useMemo(() => {
-        const total = calculation.netTotal;
+        const total = amountDue;
         const roundToNext100 = Math.ceil(total / 100) * 100;
         const roundToNext500 = Math.ceil(total / 500) * 500;
         const roundToNext1000 = Math.ceil(total / 1000) * 1000;
@@ -770,7 +800,7 @@ export default function PosTerminal({
         if (roundToNext1000 > total && !options.includes(roundToNext1000)) options.push(roundToNext1000);
 
         return options;
-    }, [calculation.netTotal]);
+    }, [amountDue]);
 
     // Open Checkout Modal
     const handleOpenCheckout = () => {
@@ -781,6 +811,13 @@ export default function PosTerminal({
 
         if (cart.length === 0) {
             message.warning('Cart is empty. Please add items first.');
+            return;
+        }
+
+        if (exchangeShortfall) {
+            message.warning(
+                `New items must be at least ₱${exchangeCredit.toFixed(2)} to cover the return credit. Add ₱${(exchangeCredit - calculation.netTotal).toFixed(2)} more.`
+            );
             return;
         }
 
@@ -814,15 +851,20 @@ export default function PosTerminal({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [shift, cart, calculation.netTotal, isCheckoutModalOpen, isReceiptModalOpen, isSaleSummaryOpen, isSubmittingCheckout]);
+    }, [shift, cart, calculation.netTotal, exchangeShortfall, isCheckoutModalOpen, isReceiptModalOpen, isSaleSummaryOpen, isSubmittingCheckout]);
 
     // Submit Checkout
     const handleCheckoutSubmit = async (values: any) => {
-        const cashPaid = paymentMethod === 'cash' ? Number(values.paid_amount ?? tenderedCash) : calculation.netTotal;
+        if (exchangeShortfall) {
+            message.warning(`New items must be at least ₱${exchangeCredit.toFixed(2)} to cover the return credit.`);
+            return;
+        }
 
-        if (paymentMethod === 'cash' && cashPaid < calculation.netTotal) {
+        const cashPaid = paymentMethod === 'cash' ? Number(values.paid_amount ?? tenderedCash) : amountDue;
+
+        if (paymentMethod === 'cash' && cashPaid < amountDue) {
             message.warning(
-                `Insufficient cash! Customer provided ₱${cashPaid.toFixed(2)}, but total amount due is ₱${calculation.netTotal.toFixed(2)}.`
+                `Insufficient cash! Customer provided ₱${cashPaid.toFixed(2)}, but total amount due is ₱${amountDue.toFixed(2)}.`
             );
             return;
         }
@@ -853,6 +895,17 @@ export default function PosTerminal({
             payment_reference: values.payment_reference || null,
             paid_amount: cashPaid,
             notes: values.notes || null,
+            return: exchangeDraft
+                ? {
+                      transaction_id: exchangeDraft.transaction_id,
+                      reason: exchangeDraft.reason,
+                      items: exchangeDraft.items.map((i) => ({
+                          transaction_item_id: i.transaction_item_id,
+                          quantity: i.quantity,
+                          disposition: i.disposition,
+                      })),
+                  }
+                : null,
         };
 
         try {
@@ -879,6 +932,7 @@ export default function PosTerminal({
             setCompletedTransaction(data.transaction);
             setIsCheckoutModalOpen(false);
             clearCart();
+            setExchangeDraft(null);
             setIsReceiptModalOpen(true);
 
             // Reload shift & categories in background, and refresh active POS search list if displayed
@@ -2022,6 +2076,49 @@ export default function PosTerminal({
                                     ₱{calculation.netTotal.toFixed(2)}
                                 </span>
                             </div>
+
+                            {/* Exchange: return credit applied to this sale */}
+                            {exchangeDraft && (
+                                <div
+                                    className={`mt-1 rounded-xl border px-3 py-2 ${
+                                        exchangeShortfall ? 'border-red-300 bg-red-50' : 'border-blue-200 bg-blue-50'
+                                    }`}
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-bold text-blue-800">
+                                            <SwapOutlined className="mr-1" />
+                                            Exchange for {exchangeDraft.invoice_number}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={cancelExchange}
+                                            className="cursor-pointer border-0 bg-transparent p-0 text-[11px] font-semibold text-red-600 hover:underline"
+                                        >
+                                            Cancel exchange
+                                        </button>
+                                    </div>
+                                    <p className="m-0 truncate text-[11px] text-slate-600">
+                                        Returning:{' '}
+                                        {exchangeDraft.items
+                                            .map((i) => `${i.quantity}× ${i.name}${i.disposition === 'waste' ? ' (waste)' : ''}`)
+                                            .join(', ')}
+                                    </p>
+                                    <div className="flex justify-between text-xs font-semibold text-blue-700">
+                                        <span>Less return credit:</span>
+                                        <span className="font-mono">-₱{exchangeCredit.toFixed(2)}</span>
+                                    </div>
+                                    <div className="flex justify-between text-sm font-extrabold text-slate-900">
+                                        <span>Amount due:</span>
+                                        <span className="font-mono">₱{amountDue.toFixed(2)}</span>
+                                    </div>
+                                    {exchangeShortfall && (
+                                        <p className="m-0 text-[11px] font-bold text-red-600">
+                                            Add ₱{(exchangeCredit - calculation.netTotal).toFixed(2)} more in items to
+                                            cover the return credit.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
                         {/* CHECKOUT BUTTON */}
@@ -2061,7 +2158,7 @@ export default function PosTerminal({
                                 }`}
                             >
                                 <span>Pay & Dispense (F9)</span>
-                                <span className="font-mono">₱{calculation.netTotal.toFixed(2)}</span>
+                                <span className="font-mono">₱{amountDue.toFixed(2)}</span>
                             </Button>
                         )}
                     </div>
@@ -2084,11 +2181,36 @@ export default function PosTerminal({
                 width={620}
                 destroyOnClose
             >
+                {exchangeDraft && (
+                    <div
+                        className={`mb-3 rounded-2xl border p-3 text-sm ${
+                            exchangeShortfall ? 'border-red-300 bg-red-50' : 'border-blue-200 bg-blue-50'
+                        }`}
+                    >
+                        <div className="flex justify-between">
+                            <span className="text-slate-600">New items total:</span>
+                            <span className="font-mono font-semibold">₱{calculation.netTotal.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-blue-700">
+                            <span>Less return credit ({exchangeDraft.invoice_number}):</span>
+                            <span className="font-mono">-₱{exchangeCredit.toFixed(2)}</span>
+                        </div>
+                        {exchangeShortfall && (
+                            <p className="m-0 mt-1 font-bold text-red-600">
+                                New items must be at least ₱{exchangeCredit.toFixed(2)}. Add ₱
+                                {(exchangeCredit - calculation.netTotal).toFixed(2)} more.
+                            </p>
+                        )}
+                    </div>
+                )}
+
                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 mb-4 flex items-center justify-between">
                     <div>
-                        <p className="text-xs text-slate-500 m-0">Total Net Amount Payable:</p>
+                        <p className="text-xs text-slate-500 m-0">
+                            {exchangeDraft ? 'Amount Due (after return credit):' : 'Total Net Amount Payable:'}
+                        </p>
                         <p className="text-3xl font-extrabold font-mono text-emerald-600 m-0">
-                            ₱{calculation.netTotal.toFixed(2)}
+                            ₱{amountDue.toFixed(2)}
                         </p>
                     </div>
                     {(currentDiscount || calculation.discountAmount > 0) && (
@@ -2144,9 +2266,9 @@ export default function PosTerminal({
                                         <span className="font-bold text-slate-800 text-sm">
                                             Cash Received / Tendered (₱ PHP)
                                         </span>
-                                        {tenderedCash !== null && tenderedCash > 0 && tenderedCash < calculation.netTotal && (
+                                        {tenderedCash !== null && tenderedCash > 0 && tenderedCash < amountDue && (
                                             <span className="text-xs font-bold text-red-500">
-                                                Short by ₱{(calculation.netTotal - tenderedCash).toFixed(2)}
+                                                Short by ₱{(amountDue - tenderedCash).toFixed(2)}
                                             </span>
                                         )}
                                     </div>
@@ -2209,13 +2331,13 @@ export default function PosTerminal({
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            setTenderedCash(calculation.netTotal);
-                                            checkoutForm.setFieldsValue({ paid_amount: calculation.netTotal });
+                                            setTenderedCash(amountDue);
+                                            checkoutForm.setFieldsValue({ paid_amount: amountDue });
                                         }}
                                         className="px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-xs flex items-center gap-1 active:scale-95"
                                     >
                                         <span>⚡ Exact</span>
-                                        <span className="font-mono">₱{calculation.netTotal.toFixed(2)}</span>
+                                        <span className="font-mono">₱{amountDue.toFixed(2)}</span>
                                     </button>
 
                                     <button
@@ -2266,8 +2388,8 @@ export default function PosTerminal({
                             {/* Change Due Display */}
                             {(() => {
                                 const currentCash = tenderedCash ?? 0;
-                                const isSufficient = tenderedCash !== null && currentCash >= calculation.netTotal;
-                                const isExact = tenderedCash !== null && currentCash === calculation.netTotal;
+                                const isSufficient = tenderedCash !== null && currentCash >= amountDue;
+                                const isExact = tenderedCash !== null && currentCash === amountDue;
 
                                 return (
                                     <div className="p-3.5 rounded-2xl border transition-all flex items-center justify-between mt-3 bg-white border-slate-200 shadow-xs">
@@ -2288,7 +2410,7 @@ export default function PosTerminal({
                                                         : 'text-slate-800'
                                                 }`}
                                             >
-                                                ₱{tenderedCash !== null ? Math.abs(currentCash - calculation.netTotal).toFixed(2) : calculation.netTotal.toFixed(2)}
+                                                ₱{tenderedCash !== null ? Math.abs(currentCash - amountDue).toFixed(2) : amountDue.toFixed(2)}
                                             </p>
                                         </div>
 
@@ -2329,10 +2451,10 @@ export default function PosTerminal({
                         <Button
                             type="primary"
                             htmlType="submit"
-                            disabled={paymentMethod === 'cash' && (tenderedCash === null || tenderedCash < calculation.netTotal)}
+                            disabled={checkoutBlocked}
                             loading={isSubmittingCheckout}
                             className={`font-bold px-6 h-11 text-sm sm:text-base rounded-xl transition-all ${
-                                paymentMethod === 'cash' && (tenderedCash === null || tenderedCash < calculation.netTotal)
+                                checkoutBlocked
                                     ? 'bg-slate-300 text-slate-500 cursor-not-allowed border-none'
                                     : 'bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-950/20'
                             }`}

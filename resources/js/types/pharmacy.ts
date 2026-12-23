@@ -228,6 +228,33 @@ export type TransactionItem = {
     product?: Product;
     unit_of_measure?: UnitOfMeasure;
     batch?: ProductBatch;
+    /** Quantity already returned (sum of sales_return_items), present in POS history. */
+    returned_quantity?: number | string | null;
+};
+
+export type SalesReturnSummary = {
+    id: number;
+    return_number: string;
+    original_transaction_id: number;
+    exchange_transaction_id?: number | null;
+    total_credit: number | string;
+    reason?: string | null;
+    original_transaction?: { id: number; invoice_number: string } | null;
+};
+
+/** A return selected in the POS, waiting to be applied to the next checkout (exchange). */
+export type ExchangeDraft = {
+    transaction_id: number;
+    invoice_number: string;
+    reason: string | null;
+    credit: number;
+    items: {
+        transaction_item_id: number;
+        name: string;
+        quantity: number;
+        disposition: 'restock' | 'waste';
+        credit: number;
+    }[];
 };
 
 export type Transaction = {
@@ -246,6 +273,8 @@ export type Transaction = {
     customer_id_number?: string | null;
     customer_booklet_number?: string | null;
     total_amount: number | string;
+    /** Credit from returned items applied to this (exchange) sale. */
+    return_credit_amount?: number | string;
     paid_amount: number | string;
     change_amount: number | string;
     payment_method: 'cash' | 'gcash' | 'maya' | 'card';
@@ -253,6 +282,7 @@ export type Transaction = {
     status: 'completed' | 'cancelled' | 'refunded';
     notes?: string | null;
     items?: TransactionItem[];
+    exchange_return?: SalesReturnSummary | null;
     prescription?: PrescriptionInfo | null;
     discount_type?: DiscountType | null;
     cashier?: {
