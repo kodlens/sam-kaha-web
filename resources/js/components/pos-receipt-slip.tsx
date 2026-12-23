@@ -201,52 +201,6 @@ export default function PosReceiptSlip({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [autoFocusPrint, handlePrint, isPrinterModalOpen, isPrinting]);
 
-    useEffect(() => {
-        if (!autoFocusPrint || isPrinterModalOpen) return;
-
-        const t1 = window.setTimeout(() => {
-            printButtonRef.current?.focus({ preventScroll: true });
-        }, 50);
-        const t2 = window.setTimeout(() => {
-            printButtonRef.current?.focus({ preventScroll: true });
-        }, 220);
-
-        return () => {
-            window.clearTimeout(t1);
-            window.clearTimeout(t2);
-        };
-    }, [autoFocusPrint, isPrinterModalOpen]);
-
-    useEffect(() => {
-        if (!autoFocusPrint || isPrinterModalOpen) return;
-
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== 'Enter' || e.repeat || isPrinting) return;
-
-            const active = document.activeElement as HTMLElement | null;
-            if (active) {
-                const tag = active.tagName;
-                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-                    return;
-                }
-                if (
-                    (tag === 'BUTTON' ||
-                        active.getAttribute('role') === 'button') &&
-                    active !== printButtonRef.current
-                ) {
-                    return;
-                }
-            }
-
-            e.preventDefault();
-            e.stopPropagation();
-            handlePrint();
-        };
-
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [autoFocusPrint, handlePrint, isPrinterModalOpen, isPrinting]);
-
     const subtotal = Number(transaction.subtotal || 0);
     const vatableSales = Number(transaction.vatable_sales || 0);
     const vatExemptSales = Number(transaction.vat_exempt_sales || 0);

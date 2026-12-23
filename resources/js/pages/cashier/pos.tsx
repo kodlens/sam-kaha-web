@@ -35,6 +35,7 @@ import {
     EnvironmentOutlined,
 } from '@ant-design/icons';
 import PosReceiptSlip from '@/components/pos-receipt-slip';
+import PosSaleSummaryModal from '@/components/pos-sale-summary-modal';
 import { useBusinessSettings } from '@/hooks/use-business-settings';
 import { buildCsrfHeaders } from '@/lib/csrf';
 import type {
@@ -125,6 +126,15 @@ export default function PosTerminal({
     // Completed Transaction & Receipt Modal
     const [completedTransaction, setCompletedTransaction] = useState<Transaction | null>(null);
     const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+    const [isSaleSummaryOpen, setIsSaleSummaryOpen] = useState(false);
+
+    const handleCloseSaleSummary = useCallback(() => {
+        setIsSaleSummaryOpen(false);
+        setCompletedTransaction(null);
+        window.setTimeout(() => {
+            searchInputRef.current?.focus();
+        }, 80);
+    }, []);
 
     // Category pills narrowed by active department tab (counts come from server categories prop)
     const visibleCategoryPills = useMemo(() => {
@@ -788,6 +798,7 @@ export default function PosTerminal({
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'F9') {
                 e.preventDefault();
+                if (isSaleSummaryOpen) return;
                 if (isReceiptModalOpen) {
                     setIsReceiptModalOpen(false);
                     searchInputRef.current?.focus();
@@ -803,7 +814,7 @@ export default function PosTerminal({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [shift, cart, calculation.netTotal, isCheckoutModalOpen, isReceiptModalOpen, isSubmittingCheckout]);
+    }, [shift, cart, calculation.netTotal, isCheckoutModalOpen, isReceiptModalOpen, isSaleSummaryOpen, isSubmittingCheckout]);
 
     // Submit Checkout
     const handleCheckoutSubmit = async (values: any) => {
@@ -2538,7 +2549,7 @@ export default function PosTerminal({
                 open={isReceiptModalOpen}
                 onCancel={() => {
                     setIsReceiptModalOpen(false);
-                    setCompletedTransaction(null);
+                    setIsSaleSummaryOpen(true);
                 }}
                 footer={null}
                 width={340}
@@ -2551,14 +2562,21 @@ export default function PosTerminal({
                         allowDiscountToggle={true}
                         onPrinted={() => {
                             setIsReceiptModalOpen(false);
-                            setCompletedTransaction(null);
-                            window.setTimeout(() => {
-                                searchInputRef.current?.focus();
-                            }, 80);
+                            setIsSaleSummaryOpen(true);
                         }}
                     />
                 )}
             </Modal>
+
+            {/* ========================================================================= */}
+            {/* MODAL 5: SALE SUMMARY (big tendered / change + items sold) */}
+            {/* ========================================================================= */}
+            <PosSaleSummaryModal
+                open={isSaleSummaryOpen}
+                transaction={completedTransaction}
+                onClose={handleCloseSaleSummary}
+            />
+
         </CashierLayout>
     );
 }
