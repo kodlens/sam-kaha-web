@@ -219,6 +219,7 @@ export default function PosReceiptSlip({
     const totalAmount = Number(transaction.total_amount || 0);
     const paidAmount = Number(transaction.paid_amount || 0);
     const changeAmount = Number(transaction.change_amount || 0);
+    const returnCredit = Number(transaction.return_credit_amount || 0);
 
     const hasDeductions = vatReliefAmount > 0 || discountAmount > 0;
     const hasAnyDiscount = discountAmount > 0 || itemDiscountTotal > 0;
@@ -512,6 +513,27 @@ export default function PosReceiptSlip({
                             ₱{totalAmount.toFixed(2)}
                         </span>
                     </div>
+
+                    {returnCredit > 0 && (
+                        <>
+                            <div className="flex justify-between gap-1 font-semibold text-blue-700">
+                                <span>
+                                    {transaction.exchange_return?.return_number
+                                        ? `Less Return ${transaction.exchange_return.return_number}:`
+                                        : 'Less Return Credit:'}
+                                </span>
+                                <span className="shrink-0 font-mono">
+                                    -₱{returnCredit.toFixed(2)}
+                                </span>
+                            </div>
+                            <div className="flex justify-between gap-1 font-bold">
+                                <span>AMOUNT DUE:</span>
+                                <span className="shrink-0 font-mono">
+                                    ₱{Math.max(0, totalAmount - returnCredit).toFixed(2)}
+                                </span>
+                            </div>
+                        </>
+                    )}
 
                     <div className="flex justify-between gap-1">
                         <span>Tendered:</span>

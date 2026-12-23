@@ -47,6 +47,7 @@ export default function PosSaleSummaryModal({
 
     const isCash = (transaction?.payment_method || 'cash') === 'cash';
     const items = transaction?.items || [];
+    const returnCredit = Number(transaction?.return_credit_amount || 0);
 
     return (
         <Modal
@@ -104,13 +105,24 @@ export default function PosSaleSummaryModal({
                                 </div>
                                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-center">
                                     <p className="m-0 text-xs font-bold tracking-wider text-slate-500 uppercase">
-                                        Total Due
+                                        {returnCredit > 0 ? 'Amount Due' : 'Total Due'}
                                     </p>
                                     <p className="m-0 font-mono text-4xl font-bold text-slate-900">
-                                        {peso(transaction.total_amount)}
+                                        {peso(Number(transaction.total_amount || 0) - returnCredit)}
                                     </p>
                                 </div>
                             </div>
+                            {returnCredit > 0 && (
+                                <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm">
+                                    <span className="font-semibold text-blue-800">
+                                        Exchange: new items {peso(transaction.total_amount)} − return credit
+                                        {transaction.exchange_return?.return_number
+                                            ? ` (${transaction.exchange_return.return_number})`
+                                            : ''}
+                                    </span>
+                                    <span className="font-mono font-bold text-blue-700">−{peso(returnCredit)}</span>
+                                </div>
+                            )}
                         </>
                     ) : (
                         <div className="rounded-lg border-2 border-blue-500 bg-blue-50 px-4 py-4 text-center">
@@ -118,8 +130,13 @@ export default function PosSaleSummaryModal({
                                 Paid via {transaction.payment_method}
                             </p>
                             <p className="m-0 font-mono text-6xl leading-tight font-bold text-blue-700">
-                                {peso(transaction.total_amount)}
+                                {peso(Number(transaction.total_amount || 0) - returnCredit)}
                             </p>
+                            {returnCredit > 0 && (
+                                <p className="m-0 text-sm text-blue-700">
+                                    after return credit of {peso(returnCredit)}
+                                </p>
+                            )}
                             {transaction.payment_reference && (
                                 <p className="m-0 mt-1 font-mono text-sm text-slate-600">
                                     Ref: {transaction.payment_reference}

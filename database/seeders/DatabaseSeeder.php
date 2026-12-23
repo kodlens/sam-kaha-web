@@ -20,7 +20,15 @@ class DatabaseSeeder extends Seeder
             CategorySeeder::class,
             ProductSeeder::class,
             ProductBatchSeeder::class,
-            PosTestProductSeeder::class,
+        ]);
+
+        // Demo TST-* products with stock, for POS testing only. Never seed them on live.
+        // Run by hand locally with: php artisan db:seed --class=PosTestProductSeeder
+        if (app()->environment('local', 'testing')) {
+            $this->call(PosTestProductSeeder::class);
+        }
+
+        $this->call([
             DiscountTypeSeeder::class,
             CashierShiftSeeder::class,
             TransactionSeeder::class,

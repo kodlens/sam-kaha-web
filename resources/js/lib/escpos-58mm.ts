@@ -184,6 +184,7 @@ export function buildSalesOrderEscPos(
     const totalAmount = Number(transaction.total_amount || 0);
     const paidAmount = Number(transaction.paid_amount || 0);
     const changeAmount = Number(transaction.change_amount || 0);
+    const returnCredit = Number(transaction.return_credit_amount || 0);
     const hasDeductions = vatReliefAmount > 0 || discountAmount > 0;
 
     const formattedDate = new Date(
@@ -304,6 +305,11 @@ export function buildSalesOrderEscPos(
     }
 
     out += formatRow('TOTAL DUE:', peso(totalAmount), { bold: true });
+    if (returnCredit > 0) {
+        const retNo = transaction.exchange_return?.return_number;
+        out += formatRow(retNo ? `Less Return ${retNo}:` : 'Less Return Credit:', `-${peso(returnCredit)}`);
+        out += formatRow('AMOUNT DUE:', peso(Math.max(0, totalAmount - returnCredit)), { bold: true });
+    }
     out += formatRow('Tendered:', peso(paidAmount));
     out += formatRow('Change Due:', peso(changeAmount), { bold: true });
     out += DASH_DIVIDER;
